@@ -152,7 +152,11 @@ data class CategoryRule(
     val priority: Int,
 )
 
-/** Single-row IMAP config. Secrets are encrypted with a non-auth Keystore key so sync can run in the background. */
+/**
+ * Single-row email settings shared by all accounts: extra senders, look-back and the PDF-password profile.
+ * [user]/[passwordEnc]/[lastSyncAt]/[lastResult] are from when there was one account; since database v12 the
+ * accounts live in [MailAccount] and these stay empty.
+ */
 @Entity(tableName = "mail_source")
 class MailSource(
     @PrimaryKey val id: Int = 1,
@@ -168,6 +172,28 @@ class MailSource(
     val lastSyncAt: Long = 0,
     val lastResult: String = "",
 )
+
+/**
+ * One mailbox statements (and alert emails) are read from. Several can be added; they all feed one statement
+ * list. The app password is encrypted with a non-auth Keystore key so sync can run in the background.
+ * Shared settings (extra senders, look-back, PDF passwords) stay on [MailSource].
+ */
+@Entity(tableName = "mail_accounts", indices = [Index(value = ["user"], unique = true)])
+class MailAccount(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val user: String,
+    val host: String = "imap.gmail.com",
+    val port: Int = 993,
+    val passwordEnc: ByteArray? = null,
+    val lastSyncAt: Long = 0,
+    val lastResult: String = "",
+    /** False after a failed sign-in, until the next one works. */
+    val lastOk: Boolean = true,
+) {
+    val ready get() = passwordEnc != null
+    fun copy(passwordEnc: ByteArray? = this.passwordEnc, host: String = this.host, lastSyncAt: Long = this.lastSyncAt, lastResult: String = this.lastResult, lastOk: Boolean = this.lastOk) =
+        MailAccount(id, user, host, port, passwordEnc, lastSyncAt, lastResult, lastOk)
+}
 
 /** Every mail attachment we looked at, so failures are visible and nothing is retried forever. */
 @Entity(tableName = "import_log")

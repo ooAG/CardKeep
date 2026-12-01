@@ -33,11 +33,11 @@ import kotlinx.coroutines.launch
 fun EmailAlertsRow(on: Set<String>, onChange: (Set<String>) -> Unit, onMail: () -> Unit) {
     val context = LocalContext.current
     val app = remember { CardsApp.from(context) }
-    val mail by app.repo.ledger.mailSource.collectAsStateWithLifecycle(initialValue = null)
+    val accounts by app.repo.ledger.accounts.collectAsStateWithLifecycle(initialValue = emptyList())
     val cards by app.repo.everyCard.collectAsStateWithLifecycle(initialValue = emptyList())
     val banks = EmailAlerts.senders.keys.filter { bank -> cards.any { it.card.archivedAt == null && it.card.issuer == bank } }
     var sheet by remember { mutableStateOf(false) }
-    val connected = mail?.passwordEnc != null
+    val connected = accounts.any { it.ready }
     val active = banks.filter { it in on }
 
     ListRow(

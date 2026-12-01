@@ -158,10 +158,14 @@ object Backup {
                 .put("palette", prefs.palette).put("themeMode", prefs.themeMode)
                 .put("readSms", prefs.readSms).put("readNotifications", prefs.readNotifications))
         d.mailSource()?.let { m ->
-            o.put("mail", JSONObject().put("host", m.host).put("port", m.port).put("user", m.user)
+            o.put("mail", JSONObject()
                 .put("extraSenders", m.extraSenders).put("lookbackDays", m.lookbackDays)
                 .putOpt("profile", runCatching { MailCrypt.dec(m.profileEnc) }.getOrNull()))
         }
+        // Addresses and servers only: app passwords never leave this phone.
+        o.put("mailAccounts", JSONArray().apply {
+            d.mailAccounts().forEach { a -> put(JSONObject().put("user", a.user).put("host", a.host).put("port", a.port)) }
+        })
         return o.toString().toByteArray()
     }
 
@@ -265,21 +269,30 @@ object Backup {
             db.dao().clearHolderNames()
             db.dao().putHolderNames(names.filter { it.name.isNotEmpty() }.distinctBy { it.name })
 
-            // Email: keep this phone's saved app password if the account is the same; otherwise it must be re-entered.
-            val old = d.mailSource()
+            // Email: shared settings, then the accounts. An account already on this phone keeps its app
+            // password; any other must have one entered (it shows as needing it).
+            val oldPasswords = d.mailAccounts().associate { it.user.lowercase() to it.passwordEnc }
             d.clearMailSource()
-            j.optJSONObject("mail")?.let { m ->
-                val user = m.optString("user")
+            d.clearMailAccounts()
+            val mail = j.optJSONObject("mail")
+            mail?.let { m ->
                 d.putMailSource(
                     MailSource(
-                        host = m.optString("host", "imap.gmail.com"), port = m.optInt("port", 993), user = user,
-                        passwordEnc = old?.takeIf { it.user.equals(user, true) }?.passwordEnc,
                         extraSenders = m.optString("extraSenders"),
                         profileEnc = m.sOrNull("profile")?.let { MailCrypt.enc(it) },
                         lookbackDays = m.optInt("lookbackDays", 120),
                     ),
                 )
             }
+            // Backups from before several accounts carry the one address inside "mail".
+            val accounts = j.optJSONArray("mailAccounts")?.let { arr -> (0 until arr.length()).map { arr.getJSONObject(it) } }
+                ?: listOfNotNull(mail?.takeIf { it.optString("user").isNotBlank() })
+            d.putMailAccounts(
+                accounts.map { a ->
+                    val user = a.optString("user").trim()
+                    MailAccount(user = user, host = a.optString("host", "imap.gmail.com"), port = a.optInt("port", 993), passwordEnc = oldPasswords[user.lowercase()])
+                }.filter { it.user.isNotBlank() }.distinctBy { it.user.lowercase() },
+            )
         }
 
         j.optJSONObject("prefs")?.let { p ->

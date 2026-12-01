@@ -44,7 +44,7 @@ class CardsApp : Application() {
                 prefs.parserVersion = PARSER_VERSION
             }
             Reminders.rescheduleAll(this@CardsApp)
-            if (repo.ledger.mailSourceOnce()?.passwordEnc != null) SyncWorker.enable(this@CardsApp)
+            if (repo.ledger.accountsOnce().any { it.ready }) SyncWorker.enable(this@CardsApp)
             // Catch up on bank SMS that arrived while the app wasn't running.
             runCatching { app.cardkeep.ingest.alerts.AlertIngest.scanInbox(this@CardsApp) }
             // Alert emails: keep the 15-minute check in step with the settings, and catch up now.

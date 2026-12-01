@@ -23,6 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -43,6 +45,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -70,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cardkeep.data.Card as CardEntity
 import app.cardkeep.data.ImportLog
 import app.cardkeep.data.Ledger
+import app.cardkeep.data.MailAccount
 import app.cardkeep.data.MailCrypt
 import app.cardkeep.domain.Dates
 import app.cardkeep.domain.Issuers
@@ -106,9 +111,11 @@ fun MailScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val mail by ledger.mailSource.collectAsStateWithLifecycle(initialValue = null)
-    val connected = mail?.passwordEnc != null && !mail?.user.isNullOrBlank()
+    val accounts by ledger.accounts.collectAsStateWithLifecycle(initialValue = emptyList())
+    val connected = accounts.isNotEmpty()
     var fixing by remember { mutableStateOf<ImportLog?>(null) }
+    // The account sheet: an account to edit, or ADDING for a new one.
+    var sheet by remember { mutableStateOf<MailAccount?>(null) }
 
     // Opened from an import that needs a password or a card: go straight to that fix.
     LaunchedEffect(fixKey, log) {
@@ -128,18 +135,25 @@ fun MailScreen(
             Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (connected) {
-                StatusCard(mail!!.user, mail!!.lastSyncAt, mail!!.lastResult, sync, onSync, onImport)
-            }
+            if (connected) StatusCard(accounts, sync, onSync, onImport)
             NeedsYouSection(needsYou) { fixing = it }
             if (!connected) {
                 Setup(ledger, cards, onConnected = onSync, onImport = onImport, onPasswords = onPasswords)
             } else {
                 // Settings first: the import list grows every month and would push them out of reach.
+                AccountsPanel(accounts, onOpen = { sheet = it }, onAdd = { sheet = ADDING })
                 Advanced(ledger, cards, onPasswords)
                 RecentImports(log, onOpenStatement, onRetry = { scope.launch { ledger.retryFailed(); onSync() } })
             }
         }
+    }
+
+    sheet?.let { a ->
+        AccountSheet(
+            ledger, account = a.takeIf { it !== ADDING }, existing = accounts.map { it.user.lowercase() },
+            onDismiss = { sheet = null },
+            onSaved = { added -> sheet = null; SyncWorker.enable(context); if (added) onSync() },
+        )
     }
 
     fixing?.let { e ->
@@ -154,11 +168,19 @@ fun MailScreen(
 
 
 @Composable
-private fun StatusCard(user: String, lastSyncAt: Long, lastResult: String, sync: SyncState, onSync: () -> Unit, onImport: () -> Unit) {
+private fun StatusCard(accounts: List<MailAccount>, sync: SyncState, onSync: () -> Unit, onImport: () -> Unit) {
+    val latest = accounts.filter { it.ready }.maxByOrNull { it.lastSyncAt }
+    val trouble = accounts.count { !it.ready || !it.lastOk }
     Panel {
         Column {
-            Text("Connected", style = MaterialTheme.typography.labelMedium, color = Good)
-            Text(user, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (trouble > 0) "$trouble account${if (trouble == 1) "" else "s"} need${if (trouble == 1) "s" else ""} you" else "Connected",
+                style = MaterialTheme.typography.labelMedium, color = if (trouble > 0) Amber else Good,
+            )
+            Text(
+                accounts.singleOrNull()?.user ?: "${accounts.size} accounts",
+                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
             Spacer(Modifier.size(6.dp))
             if (sync.running) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -166,16 +188,18 @@ private fun StatusCard(user: String, lastSyncAt: Long, lastResult: String, sync:
                     Text(sync.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 10.dp))
                 }
             } else {
+                val result = sync.message.ifBlank { latest?.lastResult.orEmpty() }
                 Text(
-                    (if (lastSyncAt == 0L) "Not synced yet" else "Synced ${android.text.format.DateUtils.getRelativeTimeSpanString(lastSyncAt)}") +
-                        (lastResult.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                    (if (latest == null || latest.lastSyncAt == 0L) "Not synced yet"
+                    else "Synced ${android.text.format.DateUtils.getRelativeTimeSpanString(latest.lastSyncAt)}") +
+                        (if (result.isBlank()) "" else " · $result"),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text("Checks again automatically once a day.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.size(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onSync, enabled = !sync.running) {
+                Button(onClick = onSync, enabled = !sync.running && accounts.any { it.ready }) {
                     Icon(Icons.Outlined.Sync, null, Modifier.size(18.dp)); Text("  Sync now")
                 }
                 OutlinedButton(onClick = onImport, enabled = !sync.running) {
@@ -183,6 +207,123 @@ private fun StatusCard(user: String, lastSyncAt: Long, lastResult: String, sync:
                 }
             }
         }
+    }
+}
+
+/** Stand-in for "a new account" in the account sheet's state. */
+private val ADDING = MailAccount(id = -1, user = "")
+
+/** Every connected mailbox, with how its last sync went, and a row to add another. */
+@Composable
+private fun AccountsPanel(accounts: List<MailAccount>, onOpen: (MailAccount) -> Unit, onAdd: () -> Unit) {
+    SectionHeader("Accounts")
+    Panel(padded = false) {
+        accounts.forEach { a ->
+            val problem = when {
+                !a.ready -> "Needs its app password"
+                !a.lastOk -> "Sign-in failed. Tap to fix."
+                else -> null
+            }
+            ListRow(
+                Icons.Outlined.Email, a.user,
+                problem ?: if (a.lastSyncAt == 0L) "Not synced yet" else "Synced ${android.text.format.DateUtils.getRelativeTimeSpanString(a.lastSyncAt)}",
+                iconTint = if (problem != null) Danger else MaterialTheme.colorScheme.primary,
+                chevron = true, onClick = { onOpen(a) },
+            )
+            RowDivider()
+        }
+        ListRow(Icons.Filled.Add, "Add another account", chevron = true, onClick = onAdd)
+    }
+}
+
+/**
+ * One account: add a new one (address + app password), or fix, change or remove an existing one.
+ * "Test and save" only saves once the sign-in works. [onSaved] says whether an account was added.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccountSheet(ledger: Ledger, account: MailAccount?, existing: List<String>, onDismiss: () -> Unit, onSaved: (Boolean) -> Unit) {
+    if (LocalLocked.current) return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val adding = account == null
+    var user by remember { mutableStateOf(account?.user.orEmpty()) }
+    var password by remember { mutableStateOf("") }
+    var host by remember { mutableStateOf(account?.host ?: "imap.gmail.com") }
+    var status by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    val duplicate = adding && user.lowercase() in existing
+    val canSave = user.contains('@') && password.isNotBlank() && !duplicate && !busy
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).imePadding().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(if (adding) "Add an account" else account!!.user, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (adding) "Statements from every account show up together." else "Enter a new app password to fix or change the sign-in.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            InlineAction("Create an app password") {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://myaccount.google.com/apppasswords"))) }
+            }
+            if (adding) {
+                OutlinedTextField(
+                    user, { user = it.trim(); status = null }, label = { Text("Gmail address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    isError = duplicate, supportingText = if (duplicate) ({ Text("Already added") }) else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false),
+                )
+            }
+            OutlinedTextField(
+                password, { password = it; status = null }, label = { Text(if (adding || account?.ready != true) "App password" else "New app password") },
+                placeholder = { Text("16 letters") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+            )
+            OutlinedTextField(
+                host, { host = it.trim() }, label = { Text("IMAP server") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+            )
+            status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (it.startsWith("Connected")) Good else Danger) }
+            Button(
+                enabled = canSave, modifier = Modifier.fillMaxWidth().height(48.dp),
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        status = "Connecting…"
+                        val r = StatementSync.test(host, 993, user, password)
+                        status = r
+                        busy = false
+                        if (r.startsWith("Connected")) {
+                            ledger.saveAccount(user, password, host)
+                            onSaved(adding)
+                        }
+                    }
+                },
+            ) { Text(if (busy) "Testing…" else "Test and save") }
+            if (!adding) {
+                TextButton(onClick = { confirmRemove = true }, modifier = Modifier.fillMaxWidth()) { Text("Remove account", color = Danger) }
+            }
+        }
+    }
+
+    if (confirmRemove && account != null) {
+        ConfirmDialog(
+            title = "Remove ${account.user}?",
+            body = "Stops reading this inbox and forgets its app password. Statements stay. Revoke the password in your Google account too.",
+            confirmLabel = "Remove",
+            onDismiss = { confirmRemove = false },
+            onConfirm = {
+                confirmRemove = false
+                scope.launch {
+                    ledger.removeAccount(account.id)
+                    if (ledger.accountsOnce().none { it.ready }) SyncWorker.disable(context)
+                    onDismiss()
+                }
+            },
+        )
     }
 }
 
@@ -218,7 +359,8 @@ private fun Setup(ledger: Ledger, cards: List<CardEntity>, onConnected: () -> Un
             status = r
             busy = false
             if (r.startsWith("Connected")) {
-                ledger.saveMailSource(user, password, "imap.gmail.com", 993, extra, 120, null)
+                ledger.saveAccount(user, password)
+                ledger.saveMailSettings(extra, 120)
                 SyncWorker.enable(context)
                 password = ""
                 TypedMailPassword.value = ""
@@ -385,33 +527,20 @@ private fun RecentImports(log: List<ImportLog>, onOpenStatement: (Long) -> Unit,
 
 private const val RECENT_PREVIEW = 6
 
-/** Account, server, senders, look-back and disconnect: rarely needed, so folded. */
+/** Settings shared by every account: statement passwords, extra senders and how far back to look. */
 @Composable
 private fun Advanced(ledger: Ledger, cards: List<CardEntity>, onPasswords: () -> Unit) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var open by rememberSaveable { mutableStateOf(false) }
     // Saveable like the fields it guards, so rotation keeps your edits instead of reloading from the DB.
-    // The app password is the exception: plain remember keeps it out of the saved-instance Bundle, so a
-    // rotation only clears that one field (blank means "keep the saved password").
     var loaded by rememberSaveable { mutableStateOf(false) }
-    var user by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var hasPassword by rememberSaveable { mutableStateOf(false) }
-    var changingPassword by rememberSaveable { mutableStateOf(false) }
-    var host by rememberSaveable { mutableStateOf("imap.gmail.com") }
     var extra by rememberSaveable { mutableStateOf("") }
     var lookback by rememberSaveable { mutableStateOf("120") }
     var status by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var confirmRemove by remember { mutableStateOf(false) }
 
     LaunchedEffect(open) {
         if (!open || loaded) return@LaunchedEffect
-        ledger.mailSourceOnce()?.let { m ->
-            user = m.user; host = m.host; extra = m.extraSenders; lookback = m.lookbackDays.toString()
-            hasPassword = m.passwordEnc != null
-        }
+        ledger.mailSourceOnce()?.let { m -> extra = m.extraSenders; lookback = m.lookbackDays.toString() }
         loaded = true
     }
 
@@ -420,36 +549,13 @@ private fun Advanced(ledger: Ledger, cards: List<CardEntity>, onPasswords: () ->
         ListRow(Icons.Outlined.Key, "Statement passwords", "Name, birth date, PAN, used to unlock PDFs", chevron = true, onClick = onPasswords)
         RowDivider()
         ListRow(
-            Icons.Outlined.Tune, "Account and advanced", "Email, server, senders, how far back", onClick = { open = !open },
+            Icons.Outlined.Tune, "Senders and look-back", "For every account", onClick = { open = !open },
             action = { Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
         )
         AnimatedVisibility(open && loaded) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(user, { user = it.trim() }, label = { Text("Email address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false))
-                if (hasPassword && !changingPassword) {
-                    // Saved (encrypted on this phone); never shown back. Change opens an empty field.
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("App password", style = MaterialTheme.typography.bodyMedium)
-                            Text("Saved  ••••••••••••••••", style = MaterialTheme.typography.bodySmall, color = Good)
-                        }
-                        TextButton(onClick = { changingPassword = true }) { Text("Change") }
-                    }
-                } else {
-                    OutlinedTextField(
-                        password, { password = it }, label = { Text(if (hasPassword) "New app password" else "App password") },
-                        placeholder = { Text("16 letters") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                        trailingIcon = if (hasPassword) {
-                            { TextButton(onClick = { password = ""; changingPassword = false }) { Text("Cancel") } }
-                        } else null,
-                    )
-                }
-                OutlinedTextField(host, { host = it.trim() }, label = { Text("IMAP server") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
-                    extra, { extra = it }, label = { Text("Extra sender addresses (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    extra, { extra = it; status = null }, label = { Text("Extra sender addresses (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     supportingText = {
                         val known = cards.map { it.issuer }.distinct().map(Issuers::byName).filter { it.senders.isNotEmpty() }
                         Text(if (known.isEmpty()) "No built-in senders for your banks" else "Built in: " + known.joinToString(", ") { it.name })
@@ -457,40 +563,17 @@ private fun Advanced(ledger: Ledger, cards: List<CardEntity>, onPasswords: () ->
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                 )
                 OutlinedTextField(
-                    lookback, { lookback = it.filter(Char::isDigit).take(3) }, label = { Text("Look back (days)") }, singleLine = true,
+                    lookback, { lookback = it.filter(Char::isDigit).take(3); status = null }, label = { Text("Look back (days)") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
                 )
-                status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(enabled = !busy && user.contains('@'), onClick = {
-                        scope.launch {
-                            ledger.saveMailSource(user, password.ifBlank { null }, host, 993, extra, lookback.toIntOrNull()?.coerceIn(7, 730) ?: 120, null)
-                            if (password.isNotBlank()) hasPassword = true
-                            password = ""; changingPassword = false; status = "Saved."
-                        }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = {
+                        scope.launch { ledger.saveMailSettings(extra, lookback.toIntOrNull()?.coerceIn(7, 730) ?: 120); status = "Saved" }
                     }) { Text("Save") }
-                    OutlinedButton(enabled = !busy, onClick = {
-                        scope.launch {
-                            busy = true; status = "Connecting…"
-                            val pw = password.ifBlank { MailCrypt.dec(ledger.mailSourceOnce()?.passwordEnc).orEmpty() }
-                            status = StatementSync.test(host, 993, user, pw)
-                            busy = false
-                        }
-                    }) { Text("Test") }
-                    TextButton(onClick = { confirmRemove = true }) { Text("Disconnect", color = Danger) }
+                    status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Good, modifier = Modifier.padding(start = 12.dp)) }
                 }
             }
         }
-    }
-
-    if (confirmRemove) {
-        ConfirmDialog(
-            title = "Disconnect email?",
-            body = "Stops syncing and removes the app password. Your statements stay. Revoke the password in your Google account too.",
-            confirmLabel = "Disconnect",
-            onDismiss = { confirmRemove = false },
-            onConfirm = { confirmRemove = false; scope.launch { ledger.disconnectMail(); SyncWorker.disable(context) } },
-        )
     }
 }
 

@@ -135,7 +135,7 @@ class MainActivity : FragmentActivity() {
                 val txns by ledger.txns.collectAsStateWithLifecycle(initialValue = emptyList())
                 val spends by app.repo.spendLog.spends.collectAsStateWithLifecycle(initialValue = emptyList())
                 val categories by ledger.categories.collectAsStateWithLifecycle(initialValue = emptyList())
-                val mail by ledger.mailSource.collectAsStateWithLifecycle(initialValue = null)
+                val accounts by ledger.accounts.collectAsStateWithLifecycle(initialValue = emptyList())
                 val importLog by ledger.importLog.collectAsStateWithLifecycle(initialValue = emptyList())
                 val sync by StatementSync.state.collectAsStateWithLifecycle()
                 val runSync: () -> Unit = { app.scope.launch { StatementSync.run(app) } }
@@ -244,14 +244,15 @@ class MainActivity : FragmentActivity() {
                                         )
                                         }
                                         Tab.Activity -> {
-                                        val m = mail
+                                        // The newest sync across accounts, for the Activity tab's status line.
+                                        val m = accounts.filter { it.ready }.maxByOrNull { it.lastSyncAt }
                                         ActivityScreen(
                                             spends = spends,
                                             txns = txns,
                                             cards = everyCard,
                                             categories = categories,
                                             statements = statements,
-                                            mailConfigured = m?.passwordEnc != null,
+                                            mailConfigured = m != null,
                                             lastSync = if (m == null || m.lastSyncAt == 0L) "Not synced yet" else
                                                 "Synced ${android.text.format.DateUtils.getRelativeTimeSpanString(m.lastSyncAt)} · ${m.lastResult}",
                                             sync = sync,

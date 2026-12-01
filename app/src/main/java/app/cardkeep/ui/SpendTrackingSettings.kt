@@ -63,8 +63,8 @@ fun SpendTrackingSection(prefs: Prefs, onAlerts: () -> Unit, onMail: () -> Unit 
     var scanning by remember { mutableStateOf(false) }
     var scanResult by remember { mutableStateOf<String?>(null) }
     var emailBanks by remember { mutableStateOf(prefs.emailAlertBanks) }
-    val mail by app.repo.ledger.mailSource.collectAsStateWithLifecycle(initialValue = null)
-    val emailOn = mail?.passwordEnc != null && emailBanks.any { it in EmailAlerts.senders }
+    val accounts by app.repo.ledger.accounts.collectAsStateWithLifecycle(initialValue = emptyList())
+    val emailOn = accounts.any { it.ready } && emailBanks.any { it in EmailAlerts.senders }
     // What Android is blocking ("SMS access" or "notification access"), to point the user at "Allow restricted settings".
     var blocked by remember { mutableStateOf<String?>(null) }
 

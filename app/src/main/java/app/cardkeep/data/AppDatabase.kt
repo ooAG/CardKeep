@@ -12,10 +12,10 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 @Database(
     entities = [
         Card::class, CardSecret::class, Payment::class,
-        Statement::class, Txn::class, Category::class, CategoryRule::class, MailSource::class, ImportLog::class, PendingPdf::class, SenderCard::class,
+        Statement::class, Txn::class, Category::class, CategoryRule::class, MailSource::class, MailAccount::class, ImportLog::class, PendingPdf::class, SenderCard::class,
         HolderName::class, Spend::class, AlertMiss::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
@@ -34,7 +34,7 @@ abstract class AppDatabase : RoomDatabase() {
             System.loadLibrary("sqlcipher")
             return Room.databaseBuilder(context, AppDatabase::class.java, FILE)
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(Repair(4), Repair(5), V6to7, V7to8, V8to9, V9to10, V10to11)
+                .addMigrations(Repair(4), Repair(5), V6to7, V7to8, V8to9, V9to10, V10to11, V11to12)
                 .build()
         }
     }
@@ -88,6 +88,23 @@ abstract class AppDatabase : RoomDatabase() {
                     "`body` TEXT NOT NULL, `at` INTEGER NOT NULL, `reason` TEXT NOT NULL, `source` TEXT NOT NULL)",
             )
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_alert_misses_at` ON `alert_misses` (`at`)")
+        }
+    }
+
+    /** Several email accounts: the one account moves from mail_source into mail_accounts. */
+    private object V11to12 : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `mail_accounts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `user` TEXT NOT NULL, " +
+                    "`host` TEXT NOT NULL, `port` INTEGER NOT NULL, `passwordEnc` BLOB, `lastSyncAt` INTEGER NOT NULL, " +
+                    "`lastResult` TEXT NOT NULL, `lastOk` INTEGER NOT NULL)",
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_mail_accounts_user` ON `mail_accounts` (`user`)")
+            db.execSQL(
+                "INSERT INTO `mail_accounts` (`user`, `host`, `port`, `passwordEnc`, `lastSyncAt`, `lastResult`, `lastOk`) " +
+                    "SELECT `user`, `host`, `port`, `passwordEnc`, `lastSyncAt`, `lastResult`, 1 FROM `mail_source` WHERE `user` != ''",
+            )
+            db.execSQL("UPDATE `mail_source` SET `user` = '', `passwordEnc` = NULL, `lastSyncAt` = 0, `lastResult` = ''")
         }
     }
 

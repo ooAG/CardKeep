@@ -44,12 +44,19 @@ object EmailAlerts {
         lock.withLock {
             val banks = app.prefs.emailAlertBanks.filter { it in senders }
             if (banks.isEmpty()) return@withLock 0
-            val src = app.repo.ledger.mailSourceOnce() ?: return@withLock 0
-            val password = MailCrypt.dec(src.passwordEnc) ?: return@withLock 0
+            val accounts = app.repo.ledger.accountsOnce().filter { it.ready }
+            if (accounts.isEmpty()) return@withLock 0
             val now = System.currentTimeMillis()
             val since = sinceMillis ?: app.prefs.emailAlertsUpTo.takeIf { it > 0 } ?: (now - FIRST_LOOK_DAYS * DAY)
-            val mails = MailClient(src.host, src.port, src.user, password)
-                .fetchAlerts(Date(since), banks.flatMap { senders.getValue(it) }, limit = if (sinceMillis != null) 500 else 100)
+            val from = banks.flatMap { senders.getValue(it) }
+            // Every account; one that can't be read doesn't stop the rest (the same alert in two is logged once).
+            var errors = 0
+            val mails = accounts.flatMap { a ->
+                val password = MailCrypt.dec(a.passwordEnc) ?: return@flatMap emptyList()
+                runCatching { MailClient(a.host, a.port, a.user, password).fetchAlerts(Date(since), from, limit = if (sinceMillis != null) 500 else 100) }
+                    .onFailure { errors++ }.getOrDefault(emptyList())
+            }.sortedBy { it.receivedAt }
+            if (errors == accounts.size) error("Couldn't read email")
             var added = 0
             for (m in mails) {
                 if (AlertIngest.handleEmail(app, m.from, m.subject, m.text, m.receivedAt) != null) added++
