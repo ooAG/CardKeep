@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -39,6 +40,8 @@ import app.cardkeep.reminders.Notifications
 import app.cardkeep.ui.ActivityScreen
 import app.cardkeep.ui.AlertMissesScreen
 import app.cardkeep.ui.CardSpendsScreen
+import app.cardkeep.ui.LocalPeriodSpends
+import app.cardkeep.ui.periodSpends
 import app.cardkeep.ui.Appearance
 import app.cardkeep.ui.ArchivedScreen
 import app.cardkeep.ui.MailScreen
@@ -138,6 +141,11 @@ class MainActivity : FragmentActivity() {
                 val runSync: () -> Unit = { app.scope.launch { StatementSync.run(app) } }
                 val pendingKeys by ledger.pendingKeys.collectAsStateWithLifecycle(initialValue = emptyList())
                 val needsYou = importLog.filter { it.outcome in FIXABLE && it.key in pendingKeys }
+                // Spent so far this cycle (or month) per card, for the card face, home and card screen alike.
+                val tracking = app.prefs.readSms || app.prefs.readNotifications || app.prefs.emailAlertBanks.isNotEmpty()
+                val spentByCard = remember(everyCard, spends, statements) {
+                    periodSpends(everyCard.map { it.card }, spends, statements, tracking)
+                }
 
                 // After a manual or shared import: open the statement, or the fix for what's missing.
                 val onImported: (StatementSync.Outcome) -> Unit = { o ->
@@ -182,7 +190,7 @@ class MainActivity : FragmentActivity() {
                     val slide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                     // While locked the screens stay composed (so navigation and screen state survive), but
                     // they're hidden from accessibility, and sheets/dialogs/menus keep out via LocalLocked.
-                    androidx.compose.runtime.CompositionLocalProvider(LocalLocked provides locked) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalLocked provides locked, LocalPeriodSpends provides spentByCard) {
                     Box(Modifier.fillMaxSize().then(if (locked) Modifier.clearAndSetSemantics {} else Modifier)) {
                     // Lets a card face be the same element on Home and Detail (Modifier.sharedCard).
                     SharedTransitionLayout(Modifier.fillMaxSize()) {

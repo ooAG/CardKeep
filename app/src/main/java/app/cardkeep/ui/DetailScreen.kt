@@ -307,6 +307,10 @@ fun DetailScreen(
                 Spacer(Modifier.height(12.dp))
             }
 
+            // With a bill to pay, the bill comes first; otherwise what's being spent now does.
+            val billOpen = !archived && c.hasDues && !d.lastCyclePaid
+            if (!billOpen) CardSpendLog(c, onOpenSpends, Modifier.padding(bottom = 12.dp))
+
             // Due hero
             if (!archived && c.hasDues) DueHero(cw, minDue, onPay = { payDialog = true })
             else if (!archived && c.isCredit) {
@@ -322,6 +326,7 @@ fun DetailScreen(
                     FilledTonalButton(onClick = onEdit) { Text("Add due date") }
                 }
             }
+            if (billOpen) CardSpendLog(c, onOpenSpends, Modifier.padding(top = 12.dp))
 
             // Credit limit
             if (c.isCredit && c.limitPaise > 0) {
@@ -338,8 +343,6 @@ fun DetailScreen(
                     }
                 }
             }
-
-            CardSpendLog(c, latest?.statementEpochDay, onOpenSpends)
 
             // Rewards, from imported statements.
             val pointsStmt = stmts.firstOrNull { it.rewardPointsBalance != null || it.rewardPointsEarned != null }
@@ -496,6 +499,17 @@ private fun DueHero(cw: CardWithDue, minDue: Long?, onPay: () -> Unit) {
         !d.lastCyclePaid && d.daysLeft <= 5 -> Amber
         d.lastCyclePaid -> Good
         else -> MaterialTheme.colorScheme.primary
+    }
+    // Nothing to pay: one quiet line, so the spends above stay the headline.
+    if (d.lastCyclePaid && !d.overdue) {
+        Panel(padded = false) {
+            ListRow(
+                Icons.Outlined.CheckCircle, "Last bill paid",
+                "Statement ${Dates.short(d.statementDate)} · next due ${Dates.short(d.dueDate)}",
+                iconTint = Good,
+            )
+        }
+        return
     }
     Panel {
         Column {

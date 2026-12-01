@@ -12,7 +12,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -810,6 +814,19 @@ private fun Summary(cards: List<CardWithDue>) {
             },
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // What these cards have spent since their last bills, once spends are being tracked.
+        val spends = LocalPeriodSpends.current
+        val tracked = cards.mapNotNull { spends[it.card.id] }
+        if (tracked.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                Text(
+                    "${Money.inr(tracked.sumOf { it.spentPaise }, true)} spent this cycle",
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+        }
     }
 }
 

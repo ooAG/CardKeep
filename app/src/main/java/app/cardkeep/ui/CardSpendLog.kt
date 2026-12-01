@@ -1,6 +1,9 @@
 package app.cardkeep.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,55 +35,70 @@ import app.cardkeep.CardsApp
 import app.cardkeep.data.Card
 import app.cardkeep.data.Spend
 import app.cardkeep.data.SpendReview
-import app.cardkeep.data.isCredit
 import app.cardkeep.domain.Dates
 import app.cardkeep.domain.Money
 import app.cardkeep.ingest.TxnKind
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 /**
- * The card screen's spend log summary: what's been spent since the last statement closed (credit) or this
- * month (debit, prepaid), the latest available balance from an alert, and spends that don't agree with a
- * statement. Hidden until the card has spends, or spend tracking is on. [lastStatementDay] is the newest
- * imported statement's date.
+ * The card screen's spend hero: what's been spent since the last statement closed (credit) or this month
+ * (debit, prepaid), how many spends, when the cycle closes, and a bar per day. Below it, the latest available
+ * balance from an alert and spends that don't agree with a statement. Tapping the hero opens the spends.
+ * Hidden until the card has spends, or spend tracking is on.
  */
 @Composable
-fun CardSpendLog(card: Card, lastStatementDay: Long?, onOpenSpends: () -> Unit) {
+fun CardSpendLog(card: Card, onOpenSpends: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val app = remember { CardsApp.from(context) }
+    val ps = LocalPeriodSpends.current[card.id] ?: return
     val all by app.repo.spendLog.spends.collectAsStateWithLifecycle(initialValue = emptyList())
     val mine = all.filter { it.cardId == card.id }
-    if (mine.isEmpty() && !app.prefs.readSms && !app.prefs.readNotifications) return
-
-    val period = UnbilledPeriod.of(card, lastStatementDay)
-    val unbilled = mine.filter { it.epochDay > period.afterDay }
-    val counted = unbilled.filter { TxnKind.spendSign(it.kind, it.isCredit) > 0 }
-    val spent = netSpent(unbilled)
+    val inPeriod = mine.filter { it.epochDay > ps.period.afterDay }
     val available = mine.filter { it.availablePaise != null }.maxByOrNull { it.atMillis }
     val flagged = mine.filter { SpendReview.flagged(it.review) }
     var showFlagged by remember { mutableStateOf(false) }
+    val today = LocalDate.now()
+    val end = ps.period.end ?: ps.period.start.withDayOfMonth(ps.period.start.lengthOfMonth())
 
-    // Only a credit card with a known cycle has a bill; other cards just count the month.
-    val billed = card.isCredit && period.isCycle
-    SectionHeader(if (billed) "This cycle" else "This month")
-    Panel(padded = false) {
-        ListRow(
-            Icons.AutoMirrored.Outlined.ReceiptLong, if (billed) "Unbilled spends" else "Spends so far",
-            subtitle = "Since ${Dates.short(period.start)}" +
-                if (counted.isEmpty()) "" else " · ${counted.size} spend${if (counted.size == 1) "" else "s"}",
-            trailing = if (counted.isEmpty()) "No spends yet" else Money.inr(spent.coerceAtLeast(0), true),
-            chevron = true, onClick = onOpenSpends,
-        )
+    Panel(modifier, padded = false) {
+        Column(Modifier.fillMaxWidth().clickable(onClick = onOpenSpends).padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(ps.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                val left = ChronoUnit.DAYS.between(today, end)
+                if (ps.billed) {
+                    StatusPill(
+                        when {
+                            left <= 0 -> "Closes today"
+                            left == 1L -> "Closes tomorrow"
+                            else -> "Closes in $left days"
+                        },
+                        MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Text(Money.inr(ps.spentPaise, true), style = MaterialTheme.typography.displaySmall.tabular)
+            Text(
+                when (ps.count) {
+                    0 -> "No spends since ${Dates.short(ps.period.start)}"
+                    1 -> "1 spend since ${Dates.short(ps.period.start)}"
+                    else -> "${ps.count} spends since ${Dates.short(ps.period.start)}"
+                },
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(14.dp))
+            DailyBars(ps.period.start, end, today, inPeriod)
+        }
         if (available != null) {
-            RowDivider()
+            RowDivider(inset = false)
             ListRow(
                 Icons.Outlined.AccountBalanceWallet, "Available", "As of ${relativeTime(available.atMillis)}",
                 trailing = Money.inr(available.availablePaise!!, true),
             )
         }
         if (flagged.isNotEmpty()) {
-            RowDivider()
+            RowDivider(inset = false)
             ListRow(
                 Icons.Filled.Warning, "${flagged.size} spend${if (flagged.size == 1) "" else "s"} need${if (flagged.size == 1) "s" else ""} a look",
                 iconTint = Amber, chevron = true, onClick = { showFlagged = true },

@@ -161,6 +161,22 @@ fun DueBadge(cw: CardWithDue, ink: Color = Color.White) {
     )
 }
 
+/** A small caps label over a figure, the card face's one style for amounts and dates. */
+@Composable
+private fun Figure(label: String, value: String, ink: Color, dim: Color, end: Boolean = false, small: Boolean = false) {
+    Column(horizontalAlignment = if (end) Alignment.End else Alignment.Start) {
+        Text(label.uppercase(), color = dim, fontSize = 10.sp, letterSpacing = 1.sp)
+        Text(
+            value, color = ink,
+            style = TextStyle(fontFamily = Inter, fontSize = if (small) 15.sp else 20.sp, fontWeight = if (small) FontWeight.Medium else FontWeight.SemiBold).tabular,
+        )
+    }
+}
+
+@Composable
+private fun AddDueDate(dim: Color) =
+    Text("ADD DUE DATE", color = dim, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Medium)
+
 /**
  * The card itself. The top [STRIP_HEIGHT] holds issuer, nickname, last four and the due badge, so
  * a card peeking out of the stack is still identifiable.
@@ -170,6 +186,7 @@ fun CardFace(cw: CardWithDue, modifier: Modifier = Modifier, ownShadow: Boolean 
     val c = cw.card
     val onCard = remember(c.color, c.art, c.issuer, c.nickname) { cardInkFor(c) }
     val dim = onCard.copy(alpha = if (onCard == Color.White) 0.72f else 0.68f)
+    val ps = LocalPeriodSpends.current[c.id]
     Box(
         modifier
             .fillMaxWidth()
@@ -179,9 +196,10 @@ fun CardFace(cw: CardWithDue, modifier: Modifier = Modifier, ownShadow: Boolean 
             .border(1.dp, Color.White.copy(alpha = 0.10f), CardShape)
             .semantics {
                 contentDescription = "${c.issuer} ${c.nickname}, ending ${c.last4}, " +
-                    if (c.hasDues) "due ${Dates.long(cw.due.dueDate)}, outstanding ${Money.inr(c.outstandingPaise)}"
+                    (if (c.hasDues) "due ${Dates.long(cw.due.dueDate)}, outstanding ${Money.inr(c.outstandingPaise)}"
                     else if (c.isCredit) "due date not set, outstanding ${Money.inr(c.outstandingPaise)}"
-                    else "${CardKind.label(c.kind)} card"
+                    else "${CardKind.label(c.kind)} card") +
+                    (ps?.let { ", ${it.label.lowercase()} ${Money.inr(it.spentPaise)}" } ?: "")
             },
     ) {
       CardSurface(c, Modifier.matchParentSize())
@@ -216,24 +234,27 @@ fun CardFace(cw: CardWithDue, modifier: Modifier = Modifier, ownShadow: Boolean 
             }
             Spacer(Modifier.weight(1f))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.SpaceBetween) {
-                if (c.isCredit && !c.billingSet) {
-                    // No cycle yet: no due date to show, only a balance if one was entered.
-                    if (c.outstandingPaise > 0) Column {
-                        Text("OUTSTANDING", color = dim, fontSize = 10.sp, letterSpacing = 1.sp)
-                        Text(Money.inr(c.outstandingPaise), color = onCard, style = TextStyle(fontFamily = Inter, fontSize = 20.sp, fontWeight = FontWeight.SemiBold).tabular)
+                // An unpaid bill comes first; once it's paid (or nothing's due), what's being spent now does.
+                val unpaidBill = c.isCredit && c.outstandingPaise > 0 && !(c.billingSet && cw.due.lastCyclePaid)
+                when {
+                    ps != null && !unpaidBill -> {
+                        Figure(ps.label, Money.inr(ps.spentPaise), onCard, dim)
+                        val end = ps.period.end
+                        when {
+                            ps.billed && end != null -> Figure("Bill on", Dates.short(end), onCard, dim, end = true, small = true)
+                            c.isCredit && !c.billingSet -> AddDueDate(dim)
+                        }
                     }
-                    Text("ADD DUE DATE", color = dim, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.Medium)
-                } else if (c.isCredit) {
-                    Column {
-                        Text("OUTSTANDING", color = dim, fontSize = 10.sp, letterSpacing = 1.sp)
-                        Text(Money.inr(c.outstandingPaise), color = onCard, style = TextStyle(fontFamily = Inter, fontSize = 20.sp, fontWeight = FontWeight.SemiBold).tabular)
+                    c.isCredit && !c.billingSet -> {
+                        // No cycle yet: no due date to show, only a balance if one was entered.
+                        if (c.outstandingPaise > 0) Figure("Outstanding", Money.inr(c.outstandingPaise), onCard, dim)
+                        AddDueDate(dim)
                     }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(if (cw.due.lastCyclePaid) "NEXT DUE" else "PAY BY", color = dim, fontSize = 10.sp, letterSpacing = 1.sp)
-                        Text(Dates.short(cw.due.dueDate), color = onCard, style = TextStyle(fontFamily = Inter, fontSize = 15.sp, fontWeight = FontWeight.Medium).tabular)
+                    c.isCredit -> {
+                        Figure("Outstanding", Money.inr(c.outstandingPaise), onCard, dim)
+                        Figure(if (cw.due.lastCyclePaid) "Next due" else "Pay by", Dates.short(cw.due.dueDate), onCard, dim, end = true, small = true)
                     }
-                } else {
-                    Text(CardKind.label(c.kind).uppercase(), color = dim, fontSize = 12.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Medium)
+                    else -> Text(CardKind.label(c.kind).uppercase(), color = dim, fontSize = 12.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Medium)
                 }
                 if (!(c.issuer == "Amex" && c.network == "Amex")) NetworkMark(c.network, onDark = true, cardInk = onCard)
             }

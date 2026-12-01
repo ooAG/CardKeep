@@ -230,7 +230,7 @@ private fun PeriodHeader(
  * spends are a short stub; days still to come are fainter. Dates of both ends sit underneath.
  */
 @Composable
-private fun DailyBars(start: LocalDate, end: LocalDate, today: LocalDate, list: List<Spend>) {
+internal fun DailyBars(start: LocalDate, end: LocalDate, today: LocalDate, list: List<Spend>) {
     val days = (ChronoUnit.DAYS.between(start, end) + 1).toInt().coerceIn(1, 62)
     val byDay = list.groupBy { it.epochDay }.mapValues { (_, l) -> netSpent(l).coerceAtLeast(0) }
     val max = byDay.values.maxOrNull()?.takeIf { it > 0 } ?: 1L
