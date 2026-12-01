@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,6 +38,10 @@ import androidx.navigation.navArgument
 import app.cardkeep.ingest.StatementSync
 import app.cardkeep.reminders.Notifications
 import app.cardkeep.ui.ActivityScreen
+import app.cardkeep.ui.AlertMissesScreen
+import app.cardkeep.ui.CardSpendsScreen
+import app.cardkeep.ui.LocalPeriodSpends
+import app.cardkeep.ui.periodSpends
 import app.cardkeep.ui.Appearance
 import app.cardkeep.ui.ArchivedScreen
 import app.cardkeep.ui.MailScreen
@@ -128,13 +133,19 @@ class MainActivity : FragmentActivity() {
                 val ledger = app.repo.ledger
                 val statements by ledger.statements.collectAsStateWithLifecycle(initialValue = emptyList())
                 val txns by ledger.txns.collectAsStateWithLifecycle(initialValue = emptyList())
+                val spends by app.repo.spendLog.spends.collectAsStateWithLifecycle(initialValue = emptyList())
                 val categories by ledger.categories.collectAsStateWithLifecycle(initialValue = emptyList())
-                val mail by ledger.mailSource.collectAsStateWithLifecycle(initialValue = null)
+                val accounts by ledger.accounts.collectAsStateWithLifecycle(initialValue = emptyList())
                 val importLog by ledger.importLog.collectAsStateWithLifecycle(initialValue = emptyList())
                 val sync by StatementSync.state.collectAsStateWithLifecycle()
                 val runSync: () -> Unit = { app.scope.launch { StatementSync.run(app) } }
                 val pendingKeys by ledger.pendingKeys.collectAsStateWithLifecycle(initialValue = emptyList())
                 val needsYou = importLog.filter { it.outcome in FIXABLE && it.key in pendingKeys }
+                // Spent so far this cycle (or month) per card, for the card face, home and card screen alike.
+                val tracking = app.prefs.readSms || app.prefs.readNotifications || app.prefs.emailAlertBanks.isNotEmpty()
+                val spentByCard = remember(everyCard, spends, statements) {
+                    periodSpends(everyCard.map { it.card }, spends, statements, tracking)
+                }
 
                 // After a manual or shared import: open the statement, or the fix for what's missing.
                 val onImported: (StatementSync.Outcome) -> Unit = { o ->
@@ -179,7 +190,7 @@ class MainActivity : FragmentActivity() {
                     val slide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
                     // While locked the screens stay composed (so navigation and screen state survive), but
                     // they're hidden from accessibility, and sheets/dialogs/menus keep out via LocalLocked.
-                    androidx.compose.runtime.CompositionLocalProvider(LocalLocked provides locked) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalLocked provides locked, LocalPeriodSpends provides spentByCard) {
                     Box(Modifier.fillMaxSize().then(if (locked) Modifier.clearAndSetSemantics {} else Modifier)) {
                     // Lets a card face be the same element on Home and Detail (Modifier.sharedCard).
                     SharedTransitionLayout(Modifier.fillMaxSize()) {
@@ -229,17 +240,20 @@ class MainActivity : FragmentActivity() {
                                             onLock = { locked = true },
                                             onSettings = { nav.navigate("settings") },
                                             onPin = { c, pin, replacing -> app.repo.setPinned(c, pin, replacing) },
+                                            onSpends = { switchTab(Tab.Activity) },
                                             bottomBar = {},
                                         )
                                         }
                                         Tab.Activity -> {
-                                        val m = mail
+                                        // The newest sync across accounts, for the Activity tab's status line.
+                                        val m = accounts.filter { it.ready }.maxByOrNull { it.lastSyncAt }
                                         ActivityScreen(
+                                            spends = spends,
                                             txns = txns,
                                             cards = everyCard,
                                             categories = categories,
                                             statements = statements,
-                                            mailConfigured = m?.passwordEnc != null,
+                                            mailConfigured = m != null,
                                             lastSync = if (m == null || m.lastSyncAt == 0L) "Not synced yet" else
                                                 "Synced ${android.text.format.DateUtils.getRelativeTimeSpanString(m.lastSyncAt)} · ${m.lastResult}",
                                             sync = sync,
@@ -247,6 +261,7 @@ class MainActivity : FragmentActivity() {
                                             onSync = runSync,
                                             onSetupMail = { nav.navigate("mail") },
                                             onOpenStatement = { nav.navigate("statement/$it") },
+                                            onOpenTracking = { nav.navigate("settings") },
                                             needsYou = needsYou.size,
                                             onImport = importPdf,
                                             bottomBar = {},
@@ -272,6 +287,7 @@ class MainActivity : FragmentActivity() {
                                 repo = app.repo,
                                 statements = statements,
                                 onOpenStatement = { nav.navigate("statement/$it") },
+                                onOpenSpends = { nav.navigate("spends/$id") },
                                 onBack = { nav.popBackStack() },
                                 onEdit = { nav.navigate("edit/$id") },
                             )
@@ -335,8 +351,13 @@ class MainActivity : FragmentActivity() {
                             SettingsScreen(
                                 app.prefs, onMail = { nav.navigate("mail") }, onPasswords = { nav.navigate("passwords") }, onBack = { nav.popBackStack() },
                                 onArchived = { nav.navigate("archived") }, archivedCount = archived.size,
+                                onAlerts = { nav.navigate("alerts") },
                             )
                         }
+                        composable("spends/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                            CardSpendsScreen(entry.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
+                        }
+                        composable("alerts") { AlertMissesScreen(onBack = { nav.popBackStack() }) }
                         composable("archived") {
                             ArchivedScreen(
                                 cards = archived,

@@ -25,6 +25,7 @@ class Ledger(private val dao: LedgerDao, private val onCardChanged: suspend (Lon
     val txns: Flow<List<Txn>> = dao.observeTxns()
     val categories: Flow<List<Category>> = dao.observeCategories()
     val mailSource: Flow<MailSource?> = dao.observeMailSource()
+    val accounts: Flow<List<MailAccount>> = dao.observeAccounts()
     val importLog: Flow<List<ImportLog>> = dao.observeImportLog()
 
     fun statement(id: Long) = dao.observeStatement(id)
@@ -42,33 +43,39 @@ class Ledger(private val dao: LedgerDao, private val onCardChanged: suspend (Lon
 
     suspend fun mailSourceOnce() = dao.mailSource()
 
-    suspend fun saveMailSource(user: String, password: String?, host: String, port: Int, extraSenders: String, lookbackDays: Int, profile: PdfProfile?) {
-        val old = dao.mailSource() ?: MailSource()
-        dao.upsertMailSource(
-            MailSource(
-                host = host.trim(), port = port, user = user.trim(),
-                passwordEnc = password?.takeIf { it.isNotBlank() }?.let { MailCrypt.enc(it.replace(" ", "")) } ?: old.passwordEnc,
-                extraSenders = extraSenders.trim(),
-                profileEnc = profile?.let { MailCrypt.enc(it.toJson()) } ?: old.profileEnc,
-                lookbackDays = lookbackDays, lastSyncAt = old.lastSyncAt, lastResult = old.lastResult,
-            ),
+    /** Settings shared by every account: extra senders and how far back to look. */
+    suspend fun saveMailSettings(extraSenders: String, lookbackDays: Int) {
+        val m = dao.mailSource() ?: MailSource()
+        dao.upsertMailSource(MailSource(m.id, m.host, m.port, m.user, m.passwordEnc, extraSenders.trim(), m.profileEnc, lookbackDays, m.lastSyncAt, m.lastResult))
+    }
+
+    // ---- Mail accounts ----
+
+    suspend fun accountsOnce() = dao.accounts()
+
+    /**
+     * Adds an account, or updates the one with this address: a non-blank [password] replaces the saved one.
+     * Spaces are taken out of app passwords (Google shows them in groups of four).
+     */
+    suspend fun saveAccount(user: String, password: String?, host: String = "imap.gmail.com", port: Int = 993) {
+        val address = user.trim()
+        val old = dao.account(address)
+        val enc = password?.takeIf { it.isNotBlank() }?.let { MailCrypt.enc(it.replace(" ", "")) }
+        dao.upsertAccount(
+            if (old == null) MailAccount(user = address, host = host.trim(), port = port, passwordEnc = enc)
+            else old.copy(passwordEnc = enc ?: old.passwordEnc, host = host.trim(), lastOk = if (enc != null) true else old.lastOk),
         )
     }
 
-    suspend fun recordSync(result: String) {
-        val m = dao.mailSource() ?: return
-        dao.upsertMailSource(
-            MailSource(m.id, m.host, m.port, m.user, m.passwordEnc, m.extraSenders, m.profileEnc, m.lookbackDays, System.currentTimeMillis(), result),
-        )
+    /** What the last sync of [account] did, and whether its sign-in worked. */
+    suspend fun recordSync(account: MailAccount, result: String, ok: Boolean) {
+        dao.accounts().firstOrNull { it.id == account.id }?.let {
+            dao.upsertAccount(it.copy(lastSyncAt = System.currentTimeMillis(), lastResult = result, lastOk = ok))
+        }
     }
 
-    suspend fun removeMailSource() = dao.deleteMailSource()
-
-    /** Forgets the account and app password but keeps the PDF-password profile (used by manual import too). */
-    suspend fun disconnectMail() {
-        val m = dao.mailSource() ?: return
-        dao.upsertMailSource(MailSource(m.id, m.host, m.port, "", null, m.extraSenders, m.profileEnc, m.lookbackDays, 0, ""))
-    }
+    /** Forgets the account and its app password. Statements and the PDF-password profile stay. */
+    suspend fun removeAccount(id: Long) = dao.deleteAccount(id)
 
     fun profile(m: MailSource?): PdfProfile = PdfProfile.fromJson(runCatching { MailCrypt.dec(m?.profileEnc) }.getOrNull())
 
@@ -288,6 +295,7 @@ class Ledger(private val dao: LedgerDao, private val onCardChanged: suspend (Lon
             dao.deleteRulesFor(p)
             dao.insertRule(CategoryRule(categoryId = categoryId, pattern = p, priority = DefaultCategories.USER_PRIORITY))
             dao.recategorise(p, categoryId)
+            dao.recategoriseSpends(p, categoryId)
         }
     }
 

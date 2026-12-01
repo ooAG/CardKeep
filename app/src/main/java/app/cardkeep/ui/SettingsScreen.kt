@@ -62,7 +62,7 @@ import app.cardkeep.reminders.Reminders
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(prefs: Prefs, onMail: () -> Unit, onPasswords: () -> Unit = {}, onBack: () -> Unit, onArchived: () -> Unit = {}, archivedCount: Int = 0) {
+fun SettingsScreen(prefs: Prefs, onMail: () -> Unit, onPasswords: () -> Unit = {}, onBack: () -> Unit, onArchived: () -> Unit = {}, archivedCount: Int = 0, onAlerts: () -> Unit = {}) {
     val context = LocalContext.current
     var timeout by remember { mutableIntStateOf(prefs.lockTimeoutSec) }
     var leads by remember { mutableStateOf(prefs.defaultLeads) }
@@ -97,7 +97,7 @@ fun SettingsScreen(prefs: Prefs, onMail: () -> Unit, onPasswords: () -> Unit = {
                     }
                 }
                 Text(
-                    "For new cards. Reminders arrive at 9 am; each card can change these.",
+                    "For new cards. Reminders come at 9 am.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
@@ -118,6 +118,9 @@ fun SettingsScreen(prefs: Prefs, onMail: () -> Unit, onPasswords: () -> Unit = {
                 ListRow(Icons.Outlined.Mail, "Email statements", "Gmail import and statement passwords", chevron = true, onClick = onMail)
             }
 
+            SectionHeader("Spend tracking")
+            SpendTrackingSection(prefs, onAlerts, onMail)
+
             SectionHeader("Data")
             BackupSection()
             Spacer(Modifier.height(8.dp))
@@ -133,6 +136,8 @@ fun SettingsScreen(prefs: Prefs, onMail: () -> Unit, onPasswords: () -> Unit = {
                 val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
                 ListRow(Icons.Outlined.Info, "Cards", "Version $version")
                 RowDivider()
+                UpdateRow()
+                RowDivider()
                 ListRow(
                     Icons.Outlined.Code, "Source code", "github.com/santdas36/CardKeep", chevron = true,
                     onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/santdas36/CardKeep"))) } },
@@ -143,7 +148,7 @@ fun SettingsScreen(prefs: Prefs, onMail: () -> Unit, onPasswords: () -> Unit = {
                 ListRow(Icons.Outlined.Storage, "Card BIN data", "binlist-data by Ian Nuttall and bin-list-data by Venelin Kochev, CC BY 4.0")
             }
             Text(
-                "Everything stays on this phone. The only network use is reading statement emails from your own mailbox.",
+                "Your data stays on this phone. Cards only goes online to read your statement emails and check for updates.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
             )
@@ -185,11 +190,11 @@ private fun ReminderHealth(tick: Int) {
     }
     Panel(padded = false) {
         if (notif && exact && battery) {
-            ListRow(Icons.Filled.CheckCircle, "Reminders are all set", "Notifications, exact alarms and battery are fine", iconTint = Good)
+            ListRow(Icons.Filled.CheckCircle, "Reminders are all set", iconTint = Good)
             return@Panel
         }
         if (!notif) {
-            Health("Notifications blocked", "Tap to allow, or reminders stay silent.") {
+            Health("Notifications blocked", "Reminders are off. Tap to allow.") {
                 openSystemSettings(context, Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
             }
         }
@@ -251,8 +256,8 @@ private fun AutofillRow() {
     ListRow(
         Icons.Outlined.CreditCard,
         if (on) "Card autofill is on" else "Fill cards at checkout",
-        if (on) "Suggestions show the card name and last four. Filling asks for your fingerprint or PIN."
-        else "Use Cards as the phone's autofill service. Every fill asks for your fingerprint or PIN.",
+        if (on) "Each fill needs your fingerprint."
+        else "Works in other apps. Needs your fingerprint each time.",
         chevron = true,
         onClick = {
             val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:${context.packageName}"))

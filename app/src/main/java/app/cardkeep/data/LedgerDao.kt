@@ -68,6 +68,9 @@ interface LedgerDao {
     @Query("SELECT * FROM transactions")
     suspend fun txns(): List<Txn>
 
+    @Query("UPDATE spends SET categoryId = :categoryId WHERE merchant LIKE '%' || :pattern || '%'")
+    suspend fun recategoriseSpends(pattern: String, categoryId: Long?)
+
     // Categories and rules
     @Query("SELECT * FROM categories ORDER BY name")
     fun observeCategories(): Flow<List<Category>>
@@ -86,6 +89,22 @@ interface LedgerDao {
 
     @Query("DELETE FROM category_rules WHERE pattern = :pattern COLLATE NOCASE")
     suspend fun deleteRulesFor(pattern: String)
+
+    // Mail accounts
+    @Query("SELECT * FROM mail_accounts ORDER BY id")
+    fun observeAccounts(): Flow<List<MailAccount>>
+
+    @Query("SELECT * FROM mail_accounts ORDER BY id")
+    suspend fun accounts(): List<MailAccount>
+
+    @Query("SELECT * FROM mail_accounts WHERE user = :user COLLATE NOCASE")
+    suspend fun account(user: String): MailAccount?
+
+    @Upsert
+    suspend fun upsertAccount(a: MailAccount): Long
+
+    @Query("DELETE FROM mail_accounts WHERE id = :id")
+    suspend fun deleteAccount(id: Long)
 
     // Mail source
     @Query("SELECT * FROM mail_source WHERE id = 1")

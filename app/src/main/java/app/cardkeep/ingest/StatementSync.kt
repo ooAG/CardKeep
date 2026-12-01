@@ -5,7 +5,9 @@ import app.cardkeep.CardsApp
 import app.cardkeep.data.Card
 import app.cardkeep.data.ImportLog
 import app.cardkeep.data.Ledger
+import app.cardkeep.data.MailAccount
 import app.cardkeep.data.MailCrypt
+import app.cardkeep.data.MailSource
 import app.cardkeep.domain.Issuers
 import app.cardkeep.reminders.Notifications
 import kotlinx.coroutines.CancellationException
@@ -38,24 +40,23 @@ object StatementSync {
         _state.value = SyncState(true, "Connecting…")
         try {
             val result = try {
-                RunResult(withContext(Dispatchers.IO) { doRun(context) }, false)
+                withContext(Dispatchers.IO) { doRun(context) }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: javax.mail.AuthenticationFailedException) {
-                RunResult("Sign-in failed. Check the email and app password.", false)
             } catch (e: Exception) {
-                RunResult(
-                    "Sync failed: ${e.javaClass.simpleName}${e.message?.let { " – " + it.take(100) } ?: ""}",
-                    e is java.io.IOException || e is javax.mail.MessagingException,
-                )
+                RunResult(failure(e), e is java.io.IOException || e is javax.mail.MessagingException)
             }
-            withContext(NonCancellable) { runCatching { CardsApp.from(context).repo.ledger.recordSync(result.message) } }
             _state.value = SyncState(false, result.message)
             result
         } finally {
             // Cancelled or failed while recording: never leave the UI stuck on "Connecting…".
             if (_state.value.running) _state.value = SyncState(false, "Sync stopped.")
         }
+    }
+
+    private fun failure(e: Exception) = when (e) {
+        is javax.mail.AuthenticationFailedException -> "Sign-in failed. Check the app password."
+        else -> "Sync failed: ${e.javaClass.simpleName}${e.message?.let { " – " + it.take(100) } ?: ""}"
     }
 
     /** Connects and reports which folder would be searched. */
@@ -69,47 +70,65 @@ object StatementSync {
         }
     }
 
-    private suspend fun doRun(context: Context): String {
+    /**
+     * Reads every account in turn. One account failing (a changed password, a server hiccup) doesn't stop the
+     * others; each records its own result. A statement in two inboxes is imported once (same file, same email).
+     */
+    private suspend fun doRun(context: Context): RunResult {
         val app = CardsApp.from(context)
         val ledger = app.repo.ledger
         ledger.ensureSeeded()
-        val src = ledger.mailSourceOnce() ?: return "Email sync isn't set up."
-        val password = MailCrypt.dec(src.passwordEnc) ?: return "Email sync isn't set up."
-        if (src.user.isBlank()) return "Email sync isn't set up."
+        val accounts = ledger.accountsOnce().filter { it.ready }
+        if (accounts.isEmpty()) return RunResult("Email sync isn't set up.", false)
+        val settings = ledger.mailSourceOnce() ?: MailSource()
 
         val cards = app.repo.activeCards() // archived cards don't receive new statements
-        if (cards.isEmpty()) return "Add a card first."
+        if (cards.isEmpty()) return RunResult("Add a card first.", false)
         val issuers = cards.map { Issuers.byName(it.issuer) }.distinct()
-        val extra = src.extraSenders.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val extra = settings.extraSenders.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
         // Level 1: exact addresses (built-in, learned from past imports, typed by you). Level 2: bank domains.
         val learned = ledger.statementSenders().filter { s -> issuers.any { iss -> iss.senders.any { s.contains(it) } } || s in extra }
         val exact = (issuers.flatMap { it.statementFrom } + learned + extra.filter { it.contains('@') }).distinct()
         val domains = (issuers.flatMap { it.senders } + extra.filterNot { it.contains('@') }).distinct()
-        if (exact.isEmpty() && domains.isEmpty()) return "None of your cards' issuers have known statement senders. Add one under extra senders."
+        if (exact.isEmpty() && domains.isEmpty()) return RunResult("No known senders for your banks. Add one under Senders.", false)
 
         Pdf.init(context)
-        val profile = ledger.profile(src)
-        val since = Date(System.currentTimeMillis() - src.lookbackDays * 86_400_000L)
+        val profile = ledger.profile(settings)
+        val since = Date(System.currentTimeMillis() - settings.lookbackDays * 86_400_000L)
 
-        _state.value = SyncState(true, "Searching mail…")
-        val client = MailClient(src.host, src.port, src.user, password)
-
+        var found = 0
         var imported = 0
         var review = 0
         var problems = 0
-        // PDFs come one at a time; each is processed (and logged) before the next is downloaded.
-        val found = client.fetchStatements(since, exact, domains, skip = { key -> ledger.alreadySeen(key) }) { i, total, mail, failure ->
-            _state.value = SyncState(true, "Reading statement ${i + 1} of $total…")
-            val outcome = if (failure != null) logError(ledger, mail, failure) else processSafely(context, ledger, cards, profile, mail)
-            when (outcome) {
-                "imported" -> imported++
-                "needs_review" -> review++
-                "duplicate" -> {}
-                else -> problems++
+        val failed = mutableListOf<Pair<MailAccount, Exception>>()
+        for ((n, account) in accounts.withIndex()) {
+            val password = MailCrypt.dec(account.passwordEnc) ?: continue
+            val who = if (accounts.size > 1) " (${n + 1} of ${accounts.size})" else ""
+            _state.value = SyncState(true, "Searching mail$who…")
+            var mine = 0
+            try {
+                // PDFs come one at a time; each is processed (and logged) before the next is downloaded.
+                mine = MailClient(account.host, account.port, account.user, password)
+                    .fetchStatements(since, exact, domains, skip = { key -> ledger.alreadySeen(key) }) { i, total, mail, failure ->
+                        _state.value = SyncState(true, "Reading statement ${i + 1} of $total$who…")
+                        when (if (failure != null) logError(ledger, mail, failure) else processSafely(context, ledger, cards, profile, mail)) {
+                            "imported" -> imported++
+                            "needs_review" -> review++
+                            "duplicate" -> {}
+                            else -> problems++
+                        }
+                    }
+                found += mine
+                withContext(NonCancellable) { ledger.recordSync(account, if (mine == 0) "No new statements." else "$mine new.", ok = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed += account to e
+                withContext(NonCancellable) { ledger.recordSync(account, failure(e), ok = e !is javax.mail.AuthenticationFailedException) }
             }
         }
 
-        return buildString {
+        val summary = buildString {
             if (found == 0) append("No new statements.")
             else {
                 append("$imported imported")
@@ -117,7 +136,15 @@ object StatementSync {
                 if (problems > 0) append(", $problems couldn't be read")
                 append('.')
             }
+            when {
+                failed.isEmpty() -> {}
+                accounts.size == 1 -> { clear(); append(failure(failed[0].second)) }
+                else -> append(" ${failed.joinToString(", ") { it.first.user }} couldn't be read.")
+            }
         }
+        // Worth trying again later only if every account failed on the network or server.
+        val retry = failed.size == accounts.size && failed.all { (_, e) -> e is java.io.IOException || (e is javax.mail.MessagingException && e !is javax.mail.AuthenticationFailedException) }
+        return RunResult(summary, retry)
     }
 
     /** Result of fixing or importing one PDF: the outcome code and a sentence for the UI. */
@@ -129,7 +156,7 @@ object StatementSync {
             val app = CardsApp.from(context)
             val ledger = app.repo.ledger
             val e = ledger.logEntry(key) ?: return@withContext Outcome("error", "That email isn't in the list any more.")
-            val pdf = ledger.pendingPdf(key) ?: return@withContext Outcome("error", "The PDF isn't stored any more. Use Retry failed to fetch it again.")
+            val pdf = ledger.pendingPdf(key) ?: return@withContext Outcome("error", "PDF missing. Tap Retry failed.")
             Pdf.init(context)
             ledger.ensureSeeded()
             val cards = app.repo.activeCards()
@@ -205,7 +232,7 @@ object StatementSync {
             )
             is Pdf.Result.Failed -> return done("error", r.reason, "Couldn't open the PDF.")
         }
-        if (text.isBlank()) return done("unparsed", "No text in the PDF (scanned image?)", "There's no text in this PDF.")
+        if (text.isBlank()) return done("unparsed", "This PDF is a scanned image", "There's no text in this PDF.")
 
         // Mail date anchors statements that print dates without a year; a picked file has no useful date.
         val received = if (mail.key.startsWith("file:")) null
@@ -214,6 +241,10 @@ object StatementSync {
         // Parse once to find the card, then again with that card's bank parser if it differs.
         val first = Parsers.forIssuer(issuer?.name ?: "")
         val firstParsed = first.parse(text, received)
+        // No total, no due date and no lines: another document from the bank (a savings account statement).
+        if (firstParsed.totalDuePaise == null && firstParsed.dueDate == null && firstParsed.lines.isEmpty()) {
+            return done("dismissed", "Not a card statement", "Not a card statement.")
+        }
         // A last 4 printed on the statement that matches none of your cards means it isn't for any of them.
         val card = forceCard ?: matchCard(issuerCards, cards, firstParsed.last4, text)
             ?: remembered?.takeIf { firstParsed.last4 == null || it.last4 == firstParsed.last4 }

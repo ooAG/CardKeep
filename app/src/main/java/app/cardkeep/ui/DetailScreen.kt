@@ -125,6 +125,7 @@ fun DetailScreen(
     repo: Repo,
     statements: List<Statement> = emptyList(),
     onOpenStatement: (Long) -> Unit = {},
+    onOpenSpends: () -> Unit = {},
     onBack: () -> Unit,
     onEdit: () -> Unit,
 ) {
@@ -173,7 +174,7 @@ fun DetailScreen(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = if (e is Vault.KeyLost) e.message else "Couldn't unlock card details: ${e.javaClass.simpleName}"
+            val msg = if (e is Vault.KeyLost) e.message else "Couldn't unlock card details. Try again."
             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             null
         }
@@ -183,7 +184,7 @@ fun DetailScreen(
     // Leaving with the card revealed: go back at once and let the home card turn it face up as it lands,
     // so the flip and the move happen together (only the home copy is drawn during the move).
     fun back() {
-        revealed?.let { r ->
+        revealed?.takeIf { SharedCardGate.allowed(c.id) }?.let { r ->
             FlipBack.start(FlipBack.Pending(c.id, r, StoredFields(s?.numberEnc != null, s?.expiryEnc != null, s?.cvvEnc != null, s?.holderEnc != null)))
         }
         revealed = null
@@ -273,7 +274,8 @@ fun DetailScreen(
                 progress,
                 onCopy = { label, value -> copySensitive(context, label, value) },
                 // The tapped card from the home stack grows into this one (and shrinks back on pop).
-                modifier = Modifier.sharedCard(c.id),
+                // Only when the card is on screen here and on Home; otherwise the screens just slide.
+                modifier = Modifier.onScreen(SharedCardGate::reportDetail).sharedCard(c.id, enabled = SharedCardGate.allowed(c.id)),
             )
             Spacer(Modifier.height(18.dp))
 
@@ -296,7 +298,7 @@ fun DetailScreen(
             if (!hasSecrets) {
                 Panel {
                     Text(
-                        "Only the last four digits are saved. Add the full number, expiry and CVV (encrypted on this phone) to reveal and copy them from the card.",
+                        "Save the full number, expiry and CVV to copy them here. Stored encrypted.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(10.dp))
@@ -304,6 +306,10 @@ fun DetailScreen(
                 }
                 Spacer(Modifier.height(12.dp))
             }
+
+            // With a bill to pay, the bill comes first; otherwise what's being spent now does.
+            val billOpen = !archived && c.hasDues && !d.lastCyclePaid
+            if (!billOpen) CardSpendLog(c, onOpenSpends, Modifier.padding(bottom = 12.dp))
 
             // Due hero
             if (!archived && c.hasDues) DueHero(cw, minDue, onPay = { payDialog = true })
@@ -313,13 +319,14 @@ fun DetailScreen(
                     Text("No due date yet", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Add the due date to get reminders. Importing a statement sets it too.",
+                        "Reminders need one.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(10.dp))
                     FilledTonalButton(onClick = onEdit) { Text("Add due date") }
                 }
             }
+            if (billOpen) CardSpendLog(c, onOpenSpends, Modifier.padding(top = 12.dp))
 
             // Credit limit
             if (c.isCredit && c.limitPaise > 0) {
@@ -436,7 +443,7 @@ fun DetailScreen(
     if (confirmDelete) {
         ConfirmDialog(
             title = "Delete ${c.nickname}?",
-            body = "The card, its stored number and CVV, statements and payment history are removed from this phone. This can't be undone.",
+            body = "Removes the card, its statements and payments. Can't be undone.",
             onDismiss = { confirmDelete = false },
             onConfirm = { confirmDelete = false; scope.launch { repo.delete(c.id); onBack() } },
         )
@@ -472,7 +479,7 @@ fun DetailScreen(
     if (balanceDialog) {
         AmountSheet(
             title = "Outstanding balance",
-            note = "What the card owes right now. Statements update this automatically.",
+            note = "Updated by each statement.",
             initialPaise = c.outstandingPaise,
             onDismiss = { balanceDialog = false },
             onConfirm = { paise ->
@@ -492,6 +499,17 @@ private fun DueHero(cw: CardWithDue, minDue: Long?, onPay: () -> Unit) {
         !d.lastCyclePaid && d.daysLeft <= 5 -> Amber
         d.lastCyclePaid -> Good
         else -> MaterialTheme.colorScheme.primary
+    }
+    // Nothing to pay: one quiet line, so the spends above stay the headline.
+    if (d.lastCyclePaid && !d.overdue) {
+        Panel(padded = false) {
+            ListRow(
+                Icons.Outlined.CheckCircle, "Last bill paid",
+                "Statement ${Dates.short(d.statementDate)} · next due ${Dates.short(d.dueDate)}",
+                iconTint = Good,
+            )
+        }
+        return
     }
     Panel {
         Column {

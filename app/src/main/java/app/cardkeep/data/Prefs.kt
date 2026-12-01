@@ -15,6 +15,21 @@ class Prefs(context: Context) {
         get() = sp.getString("default_leads", "5,2,0") ?: "5,2,0"
         set(v) = sp.edit { putString("default_leads", v) }
 
+    /** Banks (issuer names) whose alert emails are read. */
+    var emailAlertBanks: Set<String>
+        get() = sp.getStringSet("email_alert_banks", emptySet()).orEmpty().toSet()
+        set(v) = sp.edit { putStringSet("email_alert_banks", v) }
+
+    /** Received time of the newest alert email read, so each check only reads newer ones. */
+    var emailAlertsUpTo: Long
+        get() = sp.getLong("email_alerts_up_to", 0L)
+        set(v) = sp.edit { putLong("email_alerts_up_to", v) }
+
+    /** Payment alerts (spend ids) already used to mark a bill paid, so each counts once. */
+    var autoPaidSpends: Set<Long>
+        get() = sp.getStringSet("auto_paid_spends", emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+        set(v) = sp.edit { putStringSet("auto_paid_spends", v.map { it.toString() }.toSet()) }
+
     /** Parser generation the stored statements were last refreshed with (see Ledger.PARSER_VERSION). */
     var parserVersion: Int
         get() = sp.getInt("parser_version", 1)
@@ -37,10 +52,30 @@ class Prefs(context: Context) {
         get() = sp.getString("palette", "indigo") ?: "indigo"
         set(v) = sp.edit { putString("palette", v) }
 
+    /** The last solid palette picked, restored when switching back from wallpaper colours. */
+    var solidPalette: String
+        get() = sp.getString("solid_palette", null) ?: palette.takeIf { it != "dynamic" } ?: "indigo"
+        set(v) = sp.edit { putString("solid_palette", v) }
+
     /** "system", "light" or "dark". */
     var themeMode: String
         get() = sp.getString("theme_mode", "system") ?: "system"
         set(v) = sp.edit { putString("theme_mode", v) }
+
+    /** Spend tracking: read bank SMS (needs the SMS permissions too). */
+    var readSms: Boolean
+        get() = sp.getBoolean("read_sms", false)
+        set(v) = sp.edit { putBoolean("read_sms", v) }
+
+    /** Spend tracking: read bank alerts from message notifications (RCS). Needs notification access too. */
+    var readNotifications: Boolean
+        get() = sp.getBoolean("read_notifications", false)
+        set(v) = sp.edit { putBoolean("read_notifications", v) }
+
+    /** Newest SMS date already scanned from the inbox (0 = never scanned). */
+    var smsScannedUpTo: Long
+        get() = sp.getLong("sms_scanned_up_to", 0L)
+        set(v) = sp.edit { putLong("sms_scanned_up_to", v) }
 
     /** When the last backup file was saved (0 = never). */
     var lastBackupAt: Long
