@@ -132,6 +132,9 @@ fun HomeScreen(
     onPin: suspend (CardEntity, Boolean, Long?) -> Boolean,
     /** Opens the Activity tab, for the spends behind "Not billed yet". */
     onSpends: () -> Unit = {},
+    /** Search is open. Held by the caller: the button that opens it sits by the floating tab bar. */
+    searching: Boolean = false,
+    onSearching: (Boolean) -> Unit = {},
     bottomBar: @Composable () -> Unit,
 ) {
     // Order of the stacked cards, back to front. Empty until first shown; then only gestures change it.
@@ -140,7 +143,6 @@ fun HomeScreen(
     var replacing by remember { mutableStateOf<CardEntity?>(null) } // pinning a 4th card
     // The card type shown in the stack; credit to start with.
     var kindSel by rememberSaveable { mutableStateOf(CardKind.CREDIT) }
-    var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -158,11 +160,11 @@ fun HomeScreen(
     // Search only exists with more cards than the stack holds; drop a leftover query when it goes away.
     val searchable = cards != null && cards.size > STACK_SIZE
     LaunchedEffect(cards?.size) {
-        if (cards != null && cards.size <= STACK_SIZE) { query = ""; searching = false }
+        if (cards != null && cards.size <= STACK_SIZE) { query = ""; onSearching(false) }
     }
     val inSearch = searchable && searching
     val q = if (inSearch) query.trim() else ""
-    val closeSearch = { query = ""; searching = false }
+    val closeSearch = { query = ""; onSearching(false) }
     // Types the user has; the chosen one, or the first they have when they have none of it.
     val kinds = CardKind.all.filter { k -> cards.orEmpty().any { it.card.kind == k } }
     val kind = kindSel.takeIf { it in kinds } ?: kinds.firstOrNull()
@@ -182,7 +184,6 @@ fun HomeScreen(
     androidx.activity.compose.BackHandler(!locked && selected && inSearch) { closeSearch() }
 
     val actions: @Composable () -> Unit = {
-        if (searchable) IconButton(onClick = { if (inSearch) closeSearch() else searching = true }) { Icon(Icons.Outlined.Search, "Search cards") }
         if (deviceSecure) IconButton(onClick = onLock) { Icon(Icons.Outlined.Lock, "Lock now") }
         IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
         FilledIconButton(

@@ -32,19 +32,32 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
 
 enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     Cards("home", "Cards", Icons.Outlined.CreditCard),
     Activity("activity", "Activity", Icons.AutoMirrored.Outlined.ReceiptLong),
 }
 
-/** Floating pill tab bar. */
+/**
+ * Floating pill tab bar. With [search], a round search button floats beside it (it turns into a close
+ * button while [searching]): down here it's in easy reach of the thumb, unlike the top bar.
+ */
 @Composable
-fun PillNavBar(selected: Tab, onSelect: (Tab) -> Unit) {
-    Box(
+fun PillNavBar(selected: Tab, onSelect: (Tab) -> Unit, search: (() -> Unit)? = null, searching: Boolean = false) {
+    Row(
         Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 12.dp),
-        contentAlignment = Alignment.Center,
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Same width as the search slot on the right, so the tabs stay centred with or without it.
+        Spacer(Modifier.width(SearchSlot))
         Surface(
             shape = RoundedCornerShape(50),
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -71,5 +84,27 @@ fun PillNavBar(selected: Tab, onSelect: (Tab) -> Unit) {
                 }
             }
         }
+        Box(Modifier.width(SearchSlot), contentAlignment = Alignment.CenterEnd) {
+        androidx.compose.animation.AnimatedVisibility(visible = search != null, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+            Surface(
+                onClick = { search?.invoke() },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                shadowElevation = 8.dp,
+                tonalElevation = 2.dp,
+                modifier = Modifier.size(56.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        if (searching) Icons.Outlined.Close else Icons.Outlined.Search,
+                        if (searching) "Close search" else "Search cards",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+        }
     }
 }
+
+private val SearchSlot = 66.dp

@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -167,6 +168,8 @@ class MainActivity : FragmentActivity() {
                 // Cards and Activity are two pages side by side: swipe between them or tap the tab bar.
                 val pager = androidx.compose.foundation.pager.rememberPagerState { Tab.entries.size }
                 fun switchTab(t: Tab) { scope.launch { pager.animateScrollToPage(t.ordinal) } }
+                // Home's search: opened from the button beside the tab bar, shown on the Cards page.
+                var homeSearch by rememberSaveable { mutableStateOf(false) }
 
                 // App shortcuts: open Add card right away, behind the lock if it's up (EditScreen waits for
                 // unlock before it starts the camera or NFC).
@@ -241,6 +244,8 @@ class MainActivity : FragmentActivity() {
                                             onSettings = { nav.navigate("settings") },
                                             onPin = { c, pin, replacing -> app.repo.setPinned(c, pin, replacing) },
                                             onSpends = { switchTab(Tab.Activity) },
+                                            searching = homeSearch,
+                                            onSearching = { homeSearch = it },
                                             bottomBar = {},
                                         )
                                         }
@@ -272,7 +277,12 @@ class MainActivity : FragmentActivity() {
                                 }
                                 // One tab bar over both pages; it follows the swipe.
                                 Box(Modifier.align(Alignment.BottomCenter)) {
-                                    PillNavBar(Tab.entries[pager.targetPage], ::switchTab)
+                                    // Search only on Cards, and only with more cards than the stack shows.
+                                    val canSearch = Tab.entries[pager.targetPage] == Tab.Cards && (cards?.size ?: 0) > 3
+                                    PillNavBar(
+                                        Tab.entries[pager.targetPage], ::switchTab,
+                                        search = if (canSearch) ({ homeSearch = !homeSearch }) else null, searching = homeSearch,
+                                    )
                                 }
                             }
                             }
