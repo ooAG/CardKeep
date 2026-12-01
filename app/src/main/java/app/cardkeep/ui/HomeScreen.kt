@@ -138,7 +138,7 @@ fun HomeScreen(
     var stack by rememberSaveable { mutableStateOf(arrayListOf<Long>()) }
     var sheetFor by remember { mutableStateOf<CardWithDue?>(null) }
     var replacing by remember { mutableStateOf<CardEntity?>(null) } // pinning a 4th card
-    // Card types shown in the stack, comma-separated; credit to start with.
+    // The card type shown in the stack; credit to start with.
     var kindSel by rememberSaveable { mutableStateOf(CardKind.CREDIT) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -163,11 +163,11 @@ fun HomeScreen(
     val inSearch = searchable && searching
     val q = if (inSearch) query.trim() else ""
     val closeSearch = { query = ""; searching = false }
-    // Types the user has; the chosen ones that exist, or all of them when none of the chosen do.
+    // Types the user has; the chosen one, or the first they have when they have none of it.
     val kinds = CardKind.all.filter { k -> cards.orEmpty().any { it.card.kind == k } }
-    val pickedKinds = kindSel.split(',').filter { it in kinds }.ifEmpty { kinds }
-    // Changing the type filter or opening/closing search folds the stack; coming back to the screen doesn't.
-    val view = "${pickedKinds.sorted()}|$inSearch"
+    val kind = kindSel.takeIf { it in kinds } ?: kinds.firstOrNull()
+    // Changing the type or opening/closing search folds the stack; coming back to the screen doesn't.
+    val view = "$kind|$inSearch"
     var lastView by rememberSaveable { mutableStateOf(view) }
     LaunchedEffect(view) {
         if (view != lastView) { lastView = view; st.reset() }
@@ -253,19 +253,12 @@ fun HomeScreen(
                     // Dues and limits only exist for credit cards.
                     val credit = cards.filter { it.card.isCredit }
                     if (credit.isNotEmpty()) { HomeSummary(credit, onOpen, onSpends); Spacer(Modifier.height(16.dp)) }
-                    val shown = if (kinds.size > 1) cards.filter { it.card.kind in pickedKinds } else cards
+                    val shown = if (kinds.size > 1) cards.filter { it.card.kind == kind } else cards
+                    // One tab per type the user has; only worth showing with more than one.
                     if (kinds.size > 1) {
                         Row(Modifier.padding(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             kinds.forEach { k ->
-                                val on = k in pickedKinds
-                                FilterChip(
-                                    selected = on, label = { Text(CardKind.label(k)) },
-                                    // At least one type stays on, so the stack is never empty.
-                                    onClick = {
-                                        if (on && pickedKinds.size == 1) haptic(Haptic.Reject)
-                                        else kindSel = (if (on) pickedKinds - k else pickedKinds + k).joinToString(",")
-                                    },
-                                )
+                                FilterChip(selected = k == kind, onClick = { kindSel = k }, label = { Text(CardKind.label(k)) })
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -274,7 +267,7 @@ fun HomeScreen(
                     // Pinned cards first (up to three), then soonest due; that's already how [cards] is sorted.
                     val members = shown.take(STACK_SIZE)
                     val extras = shown.drop(STACK_SIZE)
-                    key(pickedKinds.sorted().joinToString()) {
+                    key(kind) {
                         WalletStack(st, members, extras, stack, { order ->
                             val ids = order.toSet()
                             stack = ArrayList(stack.filter { it !in ids } + order)
