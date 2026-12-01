@@ -1,0 +1,21 @@
+name: Generate Test Keystore
+on: workflow_dispatch
+jobs:
+  keygen:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate test keystore and print Base64
+        run: |
+          keytool -genkeypair -v \
+            -keystore release.jks \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias testkey \
+            -storepass test1234 \
+            -keypass test1234 \
+            -dname "CN=Test, OU=Dev, O=Test, L=City, S=State, C=IN"
+          echo "=== BASE64 START ==="
+          base64 -w 0 release.jks
+          echo ""
+          echo "=== BASE64 END ==="
