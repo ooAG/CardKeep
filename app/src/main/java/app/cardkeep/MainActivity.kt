@@ -240,6 +240,7 @@ class MainActivity : FragmentActivity() {
                                             onLock = { locked = true },
                                             onSettings = { nav.navigate("settings") },
                                             onPin = { c, pin, replacing -> app.repo.setPinned(c, pin, replacing) },
+                                            onSpends = { switchTab(Tab.Activity) },
                                             bottomBar = {},
                                         )
                                         }

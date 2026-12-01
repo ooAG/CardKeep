@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -129,13 +130,17 @@ fun HomeScreen(
     onSettings: () -> Unit,
     /** Pins or unpins; false when the pin limit refused it. */
     onPin: suspend (CardEntity, Boolean, Long?) -> Boolean,
+    /** Opens the Activity tab, for the spends behind "Not billed yet". */
+    onSpends: () -> Unit = {},
     bottomBar: @Composable () -> Unit,
 ) {
     // Order of the stacked cards, back to front. Empty until first shown; then only gestures change it.
     var stack by rememberSaveable { mutableStateOf(arrayListOf<Long>()) }
     var sheetFor by remember { mutableStateOf<CardWithDue?>(null) }
     var replacing by remember { mutableStateOf<CardEntity?>(null) } // pinning a 4th card
-    var category by rememberSaveable { mutableStateOf<String?>(null) } // null = all types
+    // Card types shown in the stack, comma-separated; credit to start with.
+    var kindSel by rememberSaveable { mutableStateOf(CardKind.CREDIT) }
+    var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -153,11 +158,16 @@ fun HomeScreen(
     // Search only exists with more cards than the stack holds; drop a leftover query when it goes away.
     val searchable = cards != null && cards.size > STACK_SIZE
     LaunchedEffect(cards?.size) {
-        if (cards != null && cards.size <= STACK_SIZE && query.isNotEmpty()) query = ""
+        if (cards != null && cards.size <= STACK_SIZE) { query = ""; searching = false }
     }
-    val q = if (searchable) query.trim() else ""
-    // Changing the type filter or starting/ending a search folds the stack; coming back to the screen doesn't.
-    val view = "$category|${q.isEmpty()}"
+    val inSearch = searchable && searching
+    val q = if (inSearch) query.trim() else ""
+    val closeSearch = { query = ""; searching = false }
+    // Types the user has; the chosen ones that exist, or all of them when none of the chosen do.
+    val kinds = CardKind.all.filter { k -> cards.orEmpty().any { it.card.kind == k } }
+    val pickedKinds = kindSel.split(',').filter { it in kinds }.ifEmpty { kinds }
+    // Changing the type filter or opening/closing search folds the stack; coming back to the screen doesn't.
+    val view = "${pickedKinds.sorted()}|$inSearch"
     var lastView by rememberSaveable { mutableStateOf(view) }
     LaunchedEffect(view) {
         if (view != lastView) { lastView = view; st.reset() }
@@ -168,10 +178,11 @@ fun HomeScreen(
     LaunchedEffect(locked) { if (locked) { sheetFor = null; replacing = null } }
     // Back: first clears the search, then closes "+ N more", then falls through (to the tab / exit).
     val selected = LocalTabSelected.current
-    androidx.activity.compose.BackHandler(!locked && selected && q.isEmpty() && st.moreOpen) { st.closeMore() }
-    androidx.activity.compose.BackHandler(!locked && selected && searchable && query.isNotEmpty()) { query = "" }
+    androidx.activity.compose.BackHandler(!locked && selected && !inSearch && st.moreOpen) { st.closeMore() }
+    androidx.activity.compose.BackHandler(!locked && selected && inSearch) { closeSearch() }
 
     val actions: @Composable () -> Unit = {
+        if (searchable) IconButton(onClick = { if (inSearch) closeSearch() else searching = true }) { Icon(Icons.Outlined.Search, "Search cards") }
         if (deviceSecure) IconButton(onClick = onLock) { Icon(Icons.Outlined.Lock, "Lock now") }
         IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
         FilledIconButton(
@@ -217,7 +228,7 @@ fun HomeScreen(
                   val overscroll = androidx.compose.foundation.rememberOverscrollEffect()
                   val stackedAtTop by remember { derivedStateOf { st.canCycle && st.spread == 0f && !st.moreOpen } }
                   // Searching shows a plain list: no spread, so no extra scroll room for it.
-                  val spreadRoom = if (q.isNotEmpty()) 0.dp else with(LocalDensity.current) { st.dist.toDp() }
+                  val spreadRoom = if (inSearch) 0.dp else with(LocalDensity.current) { st.dist.toDp() }
                   Column(
                     Modifier.fillMaxSize()
                         // The page scroll drives the stack: scrolling down spreads it, scrolling back up folds it.
@@ -230,28 +241,31 @@ fun HomeScreen(
                         .navigationBarsPadding().padding(bottom = FloatingBarClearance),
                   ) {
                     if (!deviceSecure) Box(Modifier.padding(horizontal = Gutter)) { LockWarning() }
-                    // Dues and limits only exist for credit cards.
-                    val credit = cards.filter { it.card.isCredit }
-                    val kinds = CardKind.all.filter { k -> cards.any { it.card.kind == k } }
-                    if (category != null && category !in kinds) category = null
-                    val shown = category?.let { k -> cards.filter { it.card.kind == k } } ?: cards
-                    if (credit.isNotEmpty()) { Summary(credit); Spacer(Modifier.height(16.dp)) }
-                    if (searchable) {
-                        SearchField(query, { query = it })
+                    if (inSearch) {
+                        // Searching: plain results instead of the summary and stack.
+                        SearchField(query, { query = it }, closeSearch)
                         Spacer(Modifier.height(12.dp))
-                    }
-                    if (q.isNotEmpty()) {
-                        // Searching: plain results instead of the stack.
                         st.canCycle = false
                         if (st.dist != 0f) st.dist = 0f
-                        SearchResults(cards.filter { it.matches(q) }, onOpen) { sheetFor = it }
+                        SearchResults(cards.filter { q.isEmpty() || it.matches(q) }, onOpen) { sheetFor = it }
                         return@Column
                     }
+                    // Dues and limits only exist for credit cards.
+                    val credit = cards.filter { it.card.isCredit }
+                    if (credit.isNotEmpty()) { HomeSummary(credit, onOpen, onSpends); Spacer(Modifier.height(16.dp)) }
+                    val shown = if (kinds.size > 1) cards.filter { it.card.kind in pickedKinds } else cards
                     if (kinds.size > 1) {
                         Row(Modifier.padding(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected = category == null, onClick = { category = null }, label = { Text("All") })
                             kinds.forEach { k ->
-                                FilterChip(selected = category == k, onClick = { category = k }, label = { Text(CardKind.label(k)) })
+                                val on = k in pickedKinds
+                                FilterChip(
+                                    selected = on, label = { Text(CardKind.label(k)) },
+                                    // At least one type stays on, so the stack is never empty.
+                                    onClick = {
+                                        if (on && pickedKinds.size == 1) haptic(Haptic.Reject)
+                                        else kindSel = (if (on) pickedKinds - k else pickedKinds + k).joinToString(",")
+                                    },
+                                )
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -260,7 +274,7 @@ fun HomeScreen(
                     // Pinned cards first (up to three), then soonest due; that's already how [cards] is sorted.
                     val members = shown.take(STACK_SIZE)
                     val extras = shown.drop(STACK_SIZE)
-                    key(category) {
+                    key(pickedKinds.sorted().joinToString()) {
                         WalletStack(st, members, extras, stack, { order ->
                             val ids = order.toSet()
                             stack = ArrayList(stack.filter { it !in ids } + order)
@@ -271,9 +285,7 @@ fun HomeScreen(
                             onClick = { if (st.moreOpen) st.closeMore() else st.openMore() },
                             modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
                         ) { Text(if (st.moreOpen) "Show less" else "+ ${extras.size} more card${if (extras.size == 1) "" else "s"}") }
-                    } else Spacer(Modifier.height(12.dp))
-                    Spacer(Modifier.height(16.dp))
-                    if (credit.isNotEmpty()) Upcoming(credit, onOpen)
+                    }
                   }
                 }
             }
@@ -745,18 +757,18 @@ private fun CardWithDue.matches(q: String): Boolean {
 }
 
 @Composable
-private fun SearchField(value: String, onChange: (String) -> Unit) {
+private fun SearchField(value: String, onChange: (String) -> Unit, onClose: () -> Unit) {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     androidx.compose.material3.OutlinedTextField(
         value, onChange,
         placeholder = { Text("Search cards, banks, last 4") },
         leadingIcon = { Icon(Icons.Outlined.Search, null) },
-        trailingIcon = {
-            if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Outlined.Close, "Clear search") }
-        },
+        trailingIcon = { IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Close search") } },
         singleLine = true,
         shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter).focusRequester(focus),
     )
 }
 
@@ -795,79 +807,12 @@ private fun SearchResults(found: List<CardWithDue>, onOpen: (Long) -> Unit, onLo
 }
 
 @Composable
-private fun Summary(cards: List<CardWithDue>) {
-    val outstanding = cards.sumOf { it.card.outstandingPaise }
-    val limit = cards.sumOf { it.card.limitPaise }
-    // Totals count every credit card; the next due only those with a due date set.
-    val next = cards.filter { it.card.billingSet && !it.due.lastCyclePaid }.minByOrNull { it.due.dueDate }
-    Column(Modifier.padding(horizontal = 20.dp)) {
-        Text("Total outstanding", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(Money.inr(outstanding), style = MaterialTheme.typography.displaySmall.tabular)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            buildString {
-                if (limit > 0) append("${(outstanding * 100 / limit)}% of ${Money.inr(limit)} limit")
-                if (next != null) {
-                    if (isNotEmpty()) append("  ·  ")
-                    append("next due ${Dates.short(next.due.dueDate)}")
-                }
-            },
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        // What these cards have spent since their last bills, once spends are being tracked.
-        val spends = LocalPeriodSpends.current
-        val tracked = cards.mapNotNull { spends[it.card.id] }
-        if (tracked.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
-                Text(
-                    "${Money.inr(tracked.sumOf { it.spentPaise }, true)} spent this cycle",
-                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun LockWarning() {
     Panel(Modifier.padding(bottom = 16.dp), color = Amber.copy(alpha = 0.12f)) {
         Text(
             "Set a screen lock to protect your cards.",
             style = MaterialTheme.typography.bodyMedium,
         )
-    }
-}
-
-@Composable
-private fun Upcoming(cards: List<CardWithDue>, onOpen: (Long) -> Unit) {
-    val next = cards.filter { it.card.billingSet && !it.due.lastCyclePaid }.sortedBy { it.due.dueDate }.take(3)
-    if (next.isEmpty()) return
-    SectionTitle("Upcoming")
-    Panel(Modifier.padding(horizontal = Gutter), padded = false) {
-        next.forEachIndexed { i, cw ->
-            if (i > 0) RowDivider()
-            Row(
-                Modifier.fillMaxWidth().clickable { onOpen(cw.card.id) }.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BankBadge(cw.card.issuer, size = 34.dp)
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(cw.card.nickname, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "${Dates.weekday(cw.due.dueDate)} · ${Dates.relative(cw.due.daysLeft)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = when {
-                            cw.due.overdue || cw.due.daysLeft <= 2 -> Danger
-                            cw.due.daysLeft <= 5 -> Amber
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                Text(Money.inr(cw.card.outstandingPaise), style = MaterialTheme.typography.bodyLarge.tabular, modifier = Modifier.padding(start = 8.dp))
-            }
-        }
     }
 }
 
