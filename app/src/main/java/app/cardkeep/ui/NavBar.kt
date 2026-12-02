@@ -32,6 +32,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -47,62 +58,108 @@ enum class Tab(val route: String, val label: String, val icon: ImageVector) {
 }
 
 /**
- * Floating pill tab bar. With [search], a round search button floats beside it (it turns into a close
- * button while [searching]): down here it's in easy reach of the thumb, unlike the top bar.
+ * Floating pill tab bar. With [search], a round search button floats beside it. While [searching], the
+ * tabs turn into the search field and the button into a close button, and both ride above the keyboard:
+ * down here they stay in easy reach of the thumb, and closing never needs the keyboard put away first.
  */
 @Composable
-fun PillNavBar(selected: Tab, onSelect: (Tab) -> Unit, search: (() -> Unit)? = null, searching: Boolean = false) {
+fun PillNavBar(
+    selected: Tab, onSelect: (Tab) -> Unit,
+    search: (() -> Unit)? = null, searching: Boolean = false,
+    query: String = "", onQuery: (String) -> Unit = {},
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
     Row(
-        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 12.dp),
+        // The keyboard's height while it's up (it already includes the navigation bar), else the navigation bar.
+        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+            .padding(bottom = 12.dp, start = if (searching) 16.dp else 0.dp, end = if (searching) 16.dp else 0.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Same width as the search slot on the right, so the tabs stay centred with or without it.
-        Spacer(Modifier.width(SearchSlot))
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            shadowElevation = 8.dp,
-            tonalElevation = 2.dp,
-        ) {
-            Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Tab.entries.forEach { t ->
-                    val sel = t == selected
-                    val bg by animateColorAsState(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent, label = "tabBg")
-                    val fg by animateColorAsState(
-                        if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "tabFg",
-                    )
-                    Row(
-                        Modifier.clip(RoundedCornerShape(50)).background(bg)
-                            .selectable(selected = sel, role = Role.Tab) { onSelect(t) }
-                            .height(44.dp).padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(t.icon, null, tint = fg)
-                        Spacer(Modifier.width(8.dp))
-                        Text(t.label, color = fg, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        if (searching) {
+            SearchPill(query, onQuery, Modifier.weight(1f))
+        } else {
+            // Same width as the search slot on the right, so the tabs stay centred with or without it.
+            Spacer(Modifier.width(SearchSlot))
+            Tabs(selected, onSelect)
+        }
+        Box(Modifier.width(SearchSlot), contentAlignment = Alignment.CenterEnd) {
+            androidx.compose.animation.AnimatedVisibility(visible = search != null, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                Surface(
+                    onClick = {
+                        if (searching) keyboard?.hide()
+                        search?.invoke()
+                    },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shadowElevation = 8.dp,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (searching) Icons.Outlined.Close else Icons.Outlined.Search,
+                            if (searching) "Close search" else "Search cards",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
             }
         }
-        Box(Modifier.width(SearchSlot), contentAlignment = Alignment.CenterEnd) {
-        androidx.compose.animation.AnimatedVisibility(visible = search != null, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-            Surface(
-                onClick = { search?.invoke() },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                shadowElevation = 8.dp,
-                tonalElevation = 2.dp,
-                modifier = Modifier.size(56.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        if (searching) Icons.Outlined.Close else Icons.Outlined.Search,
-                        if (searching) "Close search" else "Search cards",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
+    }
+}
+
+@Composable
+private fun Tabs(selected: Tab, onSelect: (Tab) -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shadowElevation = 8.dp,
+        tonalElevation = 2.dp,
+    ) {
+        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Tab.entries.forEach { t ->
+                val sel = t == selected
+                val bg by animateColorAsState(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent, label = "tabBg")
+                val fg by animateColorAsState(
+                    if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "tabFg",
+                )
+                Row(
+                    Modifier.clip(RoundedCornerShape(50)).background(bg)
+                        .selectable(selected = sel, role = Role.Tab) { onSelect(t) }
+                        .height(44.dp).padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(t.icon, null, tint = fg)
+                    Spacer(Modifier.width(8.dp))
+                    Text(t.label, color = fg, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
+    }
+}
+
+/** The search field in the tab bar's place: same height and look, focused (keyboard up) as it opens. */
+@Composable
+private fun SearchPill(query: String, onQuery: (String) -> Unit, modifier: Modifier) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(50), color = scheme.surfaceContainerHighest, shadowElevation = 8.dp, tonalElevation = 2.dp,
+        modifier = modifier.height(56.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Search, null, tint = scheme.onSurfaceVariant)
+            Box(Modifier.weight(1f).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) Text("Search cards, banks, last 4", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
+                BasicTextField(
+                    query, onQuery, singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+                    cursorBrush = SolidColor(scheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+            }
         }
     }
 }

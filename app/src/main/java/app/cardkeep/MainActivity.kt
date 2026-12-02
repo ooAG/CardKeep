@@ -170,6 +170,7 @@ class MainActivity : FragmentActivity() {
                 fun switchTab(t: Tab) { scope.launch { pager.animateScrollToPage(t.ordinal) } }
                 // Home's search: opened from the button beside the tab bar, shown on the Cards page.
                 var homeSearch by rememberSaveable { mutableStateOf(false) }
+                var homeQuery by rememberSaveable { mutableStateOf("") }
 
                 // App shortcuts: open Add card right away, behind the lock if it's up (EditScreen waits for
                 // unlock before it starts the camera or NFC).
@@ -246,6 +247,8 @@ class MainActivity : FragmentActivity() {
                                             onSpends = { switchTab(Tab.Activity) },
                                             searching = homeSearch,
                                             onSearching = { homeSearch = it },
+                                            query = homeQuery,
+                                            onQuery = { homeQuery = it },
                                             bottomBar = {},
                                         )
                                         }
@@ -281,7 +284,8 @@ class MainActivity : FragmentActivity() {
                                     val canSearch = Tab.entries[pager.targetPage] == Tab.Cards && (cards?.size ?: 0) > 3
                                     PillNavBar(
                                         Tab.entries[pager.targetPage], ::switchTab,
-                                        search = if (canSearch) ({ homeSearch = !homeSearch }) else null, searching = homeSearch,
+                                        search = if (canSearch) ({ homeSearch = !homeSearch; if (!homeSearch) homeQuery = "" }) else null,
+                                        searching = homeSearch && canSearch, query = homeQuery, onQuery = { homeQuery = it },
                                     )
                                 }
                             }

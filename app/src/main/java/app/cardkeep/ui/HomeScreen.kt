@@ -21,6 +21,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -135,6 +140,9 @@ fun HomeScreen(
     /** Search is open. Held by the caller: the button that opens it sits by the floating tab bar. */
     searching: Boolean = false,
     onSearching: (Boolean) -> Unit = {},
+    /** What's typed in the search field, which also sits in the bottom bar. */
+    query: String = "",
+    onQuery: (String) -> Unit = {},
     bottomBar: @Composable () -> Unit,
 ) {
     // Order of the stacked cards, back to front. Empty until first shown; then only gestures change it.
@@ -143,7 +151,6 @@ fun HomeScreen(
     var replacing by remember { mutableStateOf<CardEntity?>(null) } // pinning a 4th card
     // The card type shown in the stack; credit to start with.
     var kindSel by rememberSaveable { mutableStateOf(CardKind.CREDIT) }
-    var query by rememberSaveable { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val haptic = rememberHaptics()
@@ -160,11 +167,11 @@ fun HomeScreen(
     // Search only exists with more cards than the stack holds; drop a leftover query when it goes away.
     val searchable = cards != null && cards.size > STACK_SIZE
     LaunchedEffect(cards?.size) {
-        if (cards != null && cards.size <= STACK_SIZE) { query = ""; onSearching(false) }
+        if (cards != null && cards.size <= STACK_SIZE) { onQuery(""); onSearching(false) }
     }
     val inSearch = searchable && searching
     val q = if (inSearch) query.trim() else ""
-    val closeSearch = { query = ""; onSearching(false) }
+    val closeSearch = { onQuery(""); onSearching(false) }
     // Types the user has; the chosen one, or the first they have when they have none of it.
     val kinds = CardKind.all.filter { k -> cards.orEmpty().any { it.card.kind == k } }
     val kind = kindSel.takeIf { it in kinds } ?: kinds.firstOrNull()
@@ -231,7 +238,9 @@ fun HomeScreen(
                   // Searching shows a plain list: no spread, so no extra scroll room for it.
                   val spreadRoom = if (inSearch) 0.dp else with(LocalDensity.current) { st.dist.toDp() }
                   Column(
-                    Modifier.fillMaxSize()
+                    // Searching, results sit at the bottom, just above the search field and keyboard.
+                    verticalArrangement = if (inSearch) Arrangement.Bottom else Arrangement.Top,
+                    modifier = Modifier.fillMaxSize()
                         // The page scroll drives the stack: scrolling down spreads it, scrolling back up folds it.
                         .nestedScroll(st.connection)
                         // Stacked, a pull at the top moves the front card; Android's stretch on top of that
@@ -239,16 +248,18 @@ fun HomeScreen(
                         .verticalScroll(pageScroll, overscrollEffect = if (stackedAtTop) null else overscroll)
                         // Always enough room to scroll the stack fully open, even with little else on the page.
                         .heightIn(min = viewport + spreadRoom)
-                        .navigationBarsPadding().padding(bottom = FloatingBarClearance),
+                        // The keyboard's height too, while it's up (it already includes the navigation bar).
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                        // Searching, the results sit close over the search field.
+                        .padding(bottom = if (inSearch) 84.dp else FloatingBarClearance),
                   ) {
                     if (!deviceSecure) Box(Modifier.padding(horizontal = Gutter)) { LockWarning() }
                     if (inSearch) {
-                        // Searching: plain results instead of the summary and stack.
-                        SearchField(query, { query = it }, closeSearch)
-                        Spacer(Modifier.height(12.dp))
+                        // Searching: plain results instead of the summary and stack, best match at the bottom
+                        // where the thumb is.
                         st.canCycle = false
                         if (st.dist != 0f) st.dist = 0f
-                        SearchResults(cards.filter { q.isEmpty() || it.matches(q) }, onOpen) { sheetFor = it }
+                        SearchResults(ranked(cards, q).reversed(), onOpen) { sheetFor = it }
                         return@Column
                     }
                     // Dues and limits only exist for credit cards.
@@ -744,26 +755,23 @@ private fun WalletStack(
     }
 }
 
+/** Cards matching [q], best first: name, then bank, then anything else (type, network, notes, last 4). */
+private fun ranked(cards: List<CardWithDue>, q: String): List<CardWithDue> {
+    if (q.isEmpty()) return cards
+    return cards.filter { it.matches(q) }.sortedBy { cw ->
+        when {
+            cw.card.nickname.startsWith(q, ignoreCase = true) -> 0
+            cw.card.issuer.startsWith(q, ignoreCase = true) -> 1
+            cw.card.nickname.contains(q, ignoreCase = true) -> 2
+            else -> 3
+        }
+    }
+}
+
 private fun CardWithDue.matches(q: String): Boolean {
     val c = card
     return listOf(c.nickname, c.issuer, c.network, CardKind.label(c.kind), c.notes).any { it.contains(q, ignoreCase = true) } ||
         (q.all(Char::isDigit) && c.last4.contains(q))
-}
-
-@Composable
-private fun SearchField(value: String, onChange: (String) -> Unit, onClose: () -> Unit) {
-    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    androidx.compose.material3.OutlinedTextField(
-        value, onChange,
-        placeholder = { Text("Search cards, banks, last 4") },
-        leadingIcon = { Icon(Icons.Outlined.Search, null) },
-        trailingIcon = { IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Close search") } },
-        singleLine = true,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
-        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter).focusRequester(focus),
-    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
