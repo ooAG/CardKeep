@@ -32,6 +32,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.text.BasicTextField
@@ -69,42 +74,52 @@ fun PillNavBar(
     query: String = "", onQuery: (String) -> Unit = {},
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
-    Row(
+    Box(
         // The keyboard's height while it's up (it already includes the navigation bar), else the navigation bar.
-        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-            .padding(bottom = 12.dp, start = if (searching) 16.dp else 0.dp, end = if (searching) 16.dp else 0.dp),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)).padding(bottom = 12.dp),
     ) {
-        if (searching) {
-            SearchPill(query, onQuery, Modifier.weight(1f))
-        } else {
-            // Same width as the search slot on the right, so the tabs stay centred with or without it.
-            Spacer(Modifier.width(SearchSlot))
-            Tabs(selected, onSelect)
-        }
-        Box(Modifier.width(SearchSlot), contentAlignment = Alignment.CenterEnd) {
-            androidx.compose.animation.AnimatedVisibility(visible = search != null, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-                Surface(
-                    onClick = {
-                        if (searching) keyboard?.hide()
-                        search?.invoke()
-                    },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    shadowElevation = 8.dp,
-                    tonalElevation = 2.dp,
-                    modifier = Modifier.size(56.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            if (searching) Icons.Outlined.Close else Icons.Outlined.Search,
-                            if (searching) "Close search" else "Search cards",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
+        // Opening search, the tabs shrink away and the field comes in from the right; closing reverses it.
+        AnimatedContent(
+            searching, label = "searchBar",
+            transitionSpec = {
+                if (targetState) (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 5 }) togetherWith (fadeOut(tween(140)) + scaleOut(tween(180), targetScale = 0.9f))
+                else (fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.9f)) togetherWith (fadeOut(tween(140)) + slideOutHorizontally(tween(200)) { it / 5 })
+            },
+        ) { open ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = if (open) 16.dp else 0.dp),
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (open) {
+                    SearchPill(query, onQuery, Modifier.weight(1f))
+                } else {
+                    // Same width as the search slot on the right, so the tabs stay centred with or without it.
+                    Spacer(Modifier.width(SearchSlot))
+                    Tabs(selected, onSelect)
+                }
+                Box(Modifier.width(SearchSlot), contentAlignment = Alignment.CenterEnd) {
+                    androidx.compose.animation.AnimatedVisibility(visible = search != null, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                        RoundButton(
+                            if (open) Icons.Outlined.Close else Icons.Outlined.Search,
+                            if (open) "Close search" else "Search cards",
+                        ) {
+                            if (open) keyboard?.hide()
+                            search?.invoke()
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shadowElevation = 8.dp, tonalElevation = 2.dp, modifier = Modifier.size(56.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) { Icon(icon, label, tint = MaterialTheme.colorScheme.onSurface) }
     }
 }
 

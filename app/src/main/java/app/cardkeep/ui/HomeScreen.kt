@@ -102,6 +102,11 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.zIndex
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import app.cardkeep.data.Card as CardEntity
 import app.cardkeep.data.CardKind
 import app.cardkeep.data.isCredit
@@ -235,61 +240,71 @@ fun HomeScreen(
                   val viewport = maxHeight
                   val overscroll = androidx.compose.foundation.rememberOverscrollEffect()
                   val stackedAtTop by remember { derivedStateOf { st.canCycle && st.spread == 0f && !st.moreOpen } }
+                  // Opening or closing search crossfades the page, while the bar below turns into the field.
+                  AnimatedContent(
+                      inSearch, label = "search",
+                      transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(160)) },
+                  ) { searchMode ->
+                  val searchScroll = rememberScrollState()
                   // Searching shows a plain list: no spread, so no extra scroll room for it.
-                  val spreadRoom = if (inSearch) 0.dp else with(LocalDensity.current) { st.dist.toDp() }
-                  Column(
-                    // Searching, results sit at the bottom, just above the search field and keyboard.
-                    verticalArrangement = if (inSearch) Arrangement.Bottom else Arrangement.Top,
-                    modifier = Modifier.fillMaxSize()
-                        // The page scroll drives the stack: scrolling down spreads it, scrolling back up folds it.
-                        .nestedScroll(st.connection)
-                        // Stacked, a pull at the top moves the front card; Android's stretch on top of that
-                        // would be a second, competing bounce. Derived, so it only flips at the ends.
-                        .verticalScroll(pageScroll, overscrollEffect = if (stackedAtTop) null else overscroll)
-                        // Always enough room to scroll the stack fully open, even with little else on the page.
-                        .heightIn(min = viewport + spreadRoom)
-                        // The keyboard's height too, while it's up (it already includes the navigation bar).
-                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                        // Searching, the results sit close over the search field.
-                        .padding(bottom = if (inSearch) 84.dp else FloatingBarClearance),
-                  ) {
-                    if (!deviceSecure) Box(Modifier.padding(horizontal = Gutter)) { LockWarning() }
-                    if (inSearch) {
-                        // Searching: plain results instead of the summary and stack, best match at the bottom
-                        // where the thumb is.
-                        st.canCycle = false
-                        if (st.dist != 0f) st.dist = 0f
-                        SearchResults(ranked(cards, q).reversed(), onOpen) { sheetFor = it }
-                        return@Column
-                    }
-                    // Dues and limits only exist for credit cards.
-                    val credit = cards.filter { it.card.isCredit }
-                    if (credit.isNotEmpty()) { HomeSummary(credit, onOpen, onSpends); Spacer(Modifier.height(16.dp)) }
-                    val shown = if (kinds.size > 1) cards.filter { it.card.kind == kind } else cards
-                    // One tab per type the user has; only worth showing with more than one.
-                    if (kinds.size > 1) {
-                        Row(Modifier.padding(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            kinds.forEach { k ->
-                                FilterChip(selected = k == kind, onClick = { kindSel = k }, label = { Text(CardKind.label(k)) })
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                    } else Spacer(Modifier.height(4.dp))
+                  val spreadRoom = if (searchMode) 0.dp else with(LocalDensity.current) { st.dist.toDp() }
+                    Column(
+                      // Searching, results sit at the bottom, just above the search field and keyboard.
+                      verticalArrangement = if (searchMode) Arrangement.Bottom else Arrangement.Top,
+                      modifier = Modifier.fillMaxSize()
+                          // The page scroll drives the stack: scrolling down spreads it, scrolling back up folds it.
+                          .then(if (searchMode) Modifier else Modifier.nestedScroll(st.connection))
+                          // Stacked, a pull at the top moves the front card; Android's stretch on top of that
+                          // would be a second, competing bounce. Derived, so it only flips at the ends.
+                          .verticalScroll(if (searchMode) searchScroll else pageScroll, overscrollEffect = if (searchMode || stackedAtTop) null else overscroll)
+                          // Always enough room to scroll the stack fully open, even with little else on the page.
+                          .heightIn(min = viewport + spreadRoom)
+                          // The keyboard's height too, while it's up (it already includes the navigation bar).
+                          .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                          // Searching, the results sit close over the search field.
+                          .padding(bottom = if (searchMode) 80.dp else FloatingBarClearance),
+                    ) {
+                      if (!deviceSecure) Box(Modifier.padding(horizontal = Gutter)) { LockWarning() }
+                      if (searchMode) {
+                          // Searching: plain results instead of the summary and stack, best match at the bottom
+                          // where the thumb is.
+                          // Only while search is the target: closing, the stack coming back owns these.
+                          if (inSearch) {
+                              st.canCycle = false
+                              if (st.dist != 0f) st.dist = 0f
+                          }
+                          SearchResults(ranked(cards, q).reversed(), onOpen) { sheetFor = it }
+                          return@Column
+                      }
+                      // Dues and limits only exist for credit cards.
+                      val credit = cards.filter { it.card.isCredit }
+                      if (credit.isNotEmpty()) { HomeSummary(credit, onOpen, onSpends); Spacer(Modifier.height(16.dp)) }
+                      val shown = if (kinds.size > 1) cards.filter { it.card.kind == kind } else cards
+                      // One tab per type the user has; only worth showing with more than one.
+                      if (kinds.size > 1) {
+                          Row(Modifier.padding(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              kinds.forEach { k ->
+                                  FilterChip(selected = k == kind, onClick = { kindSel = k }, label = { Text(CardKind.label(k)) })
+                              }
+                          }
+                          Spacer(Modifier.height(12.dp))
+                      } else Spacer(Modifier.height(4.dp))
 
-                    // Pinned cards first (up to three), then soonest due; that's already how [cards] is sorted.
-                    val members = shown.take(STACK_SIZE)
-                    val extras = shown.drop(STACK_SIZE)
-                    key(kind) {
-                        WalletStack(st, members, extras, stack, { order ->
-                            val ids = order.toSet()
-                            stack = ArrayList(stack.filter { it !in ids } + order)
-                        }, onOpen) { sheetFor = it }
-                    }
-                    if (extras.isNotEmpty()) {
-                        TextButton(
-                            onClick = { if (st.moreOpen) st.closeMore() else st.openMore() },
-                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
-                        ) { Text(if (st.moreOpen) "Show less" else "+ ${extras.size} more card${if (extras.size == 1) "" else "s"}") }
+                      // Pinned cards first (up to three), then soonest due; that's already how [cards] is sorted.
+                      val members = shown.take(STACK_SIZE)
+                      val extras = shown.drop(STACK_SIZE)
+                      key(kind) {
+                          WalletStack(st, members, extras, stack, { order ->
+                              val ids = order.toSet()
+                              stack = ArrayList(stack.filter { it !in ids } + order)
+                          }, onOpen) { sheetFor = it }
+                      }
+                      if (extras.isNotEmpty()) {
+                          TextButton(
+                              onClick = { if (st.moreOpen) st.closeMore() else st.openMore() },
+                              modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
+                          ) { Text(if (st.moreOpen) "Show less" else "+ ${extras.size} more card${if (extras.size == 1) "" else "s"}") }
+                      }
                     }
                   }
                 }
