@@ -171,6 +171,17 @@ fun DetailScreen(
     // Repeating charges, from statement lines and logged spends alike.
     val allTxns by repo.ledger.txns.collectAsStateWithLifecycle(initialValue = emptyList())
     val allSpends by repo.spendLog.spends.collectAsStateWithLifecycle(initialValue = emptyList())
+    val fees by repo.cardFees.collectAsStateWithLifecycle(initialValue = emptyList())
+    val allMilestones by repo.milestones.collectAsStateWithLifecycle(initialValue = emptyList())
+    val milestoneData = remember(allTxns, allSpends, statements, fees, allMilestones, c.id) {
+        MilestoneData(
+            fee = fees.firstOrNull { it.cardId == c.id },
+            milestones = allMilestones.filter { it.cardId == c.id },
+            purchases = app.cardkeep.domain.Milestones.purchases(c.id, allTxns, allSpends, statements),
+            statements = statements.filter { it.cardId == c.id },
+            feeFound = app.cardkeep.domain.Milestones.feeCharged(c.id, allTxns),
+        )
+    }
     val subscriptions = remember(allTxns, allSpends, c.id) {
         app.cardkeep.domain.Subscriptions.find(
             allTxns.filter { it.cardId == c.id && !it.isCredit && it.kind == app.cardkeep.ingest.TxnKind.SPEND }
@@ -379,6 +390,15 @@ fun DetailScreen(
                         )
                     }
                 }
+            }
+
+            if (c.isCredit && !archived) {
+                MilestonesSection(
+                    c, milestoneData,
+                    onSaveFee = { f -> scope.launch { repo.saveFee(f) } },
+                    onSaveMilestone = { m -> scope.launch { repo.saveMilestone(m) } },
+                    onDeleteMilestone = { m -> scope.launch { repo.deleteMilestone(m) } },
+                )
             }
 
             if (subscriptions.isNotEmpty()) {
