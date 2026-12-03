@@ -62,7 +62,7 @@ object MilestoneAlert {
             when {
                 p.reached -> if (once("$key:done")) show(
                     context, card, 10 + m.id.toInt(), "${card.nickname}: ${m.name} reached",
-                    m.reward.takeIf { it.isNotBlank() }?.let { "You've unlocked $it." } ?: "You've spent ${Money.inr(p.spentPaise)}.",
+                    m.reward.takeIf { it.isNotBlank() }?.let { "$it unlocked." } ?: "You've spent ${Money.inr(p.spentPaise)}.",
                 )
                 p.share >= 0.75f && w.end != null -> if (once("$key:75")) show(
                     context, card, 10 + m.id.toInt(), "${card.nickname}: 75% to ${m.name}",

@@ -964,7 +964,7 @@ private fun expiredNote(expiry: String): String? {
 }
 
 /** Expiry digits "MMYY" shown as "MM/YY", the slash appearing once the month is complete; the value stays digits only. */
-private object ExpirySlash : VisualTransformation {
+internal object ExpirySlash : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
         val out = if (raw.length >= 2) raw.take(2) + "/" + raw.drop(2) else raw

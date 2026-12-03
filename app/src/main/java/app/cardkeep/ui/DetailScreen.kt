@@ -401,20 +401,7 @@ fun DetailScreen(
                 )
             }
 
-            if (subscriptions.isNotEmpty()) {
-                val perMonth = subscriptions.sumOf { if (it.monthly) it.amountPaise else it.amountPaise / 12 }
-                SectionHeader("Subscriptions", trailing = "${Money.inr(perMonth)} a month")
-                Panel(padded = false) {
-                    subscriptions.forEachIndexed { i, sub ->
-                        if (i > 0) RowDivider()
-                        ListRow(
-                            Icons.Outlined.Autorenew, sub.name,
-                            "${if (sub.monthly) "Monthly" else "Yearly"} · next around ${Dates.short(sub.next)}",
-                            trailing = Money.inr(sub.amountPaise),
-                        )
-                    }
-                }
-            }
+            SubscriptionsPanel(subscriptions)
 
             // Billing grid (credit) or just the basics (debit / prepaid)
             SectionHeader(if (c.isCredit) "Billing" else "Card")
@@ -539,7 +526,7 @@ fun DetailScreen(
 }
 
 @Composable
-private fun DueHero(cw: CardWithDue, minDue: Long?, streak: Int, onPay: () -> Unit) {
+internal fun DueHero(cw: CardWithDue, minDue: Long?, streak: Int, onPay: () -> Unit) {
     val d = cw.due
     val c = cw.card
     val accent = when {
@@ -678,4 +665,22 @@ private fun copySensitive(context: Context, label: String, text: String) {
             if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", ""))
         }
     }, CLIPBOARD_CLEAR_MS)
+}
+
+/** Repeating charges on the card, with roughly what they come to a month. */
+@Composable
+internal fun SubscriptionsPanel(subscriptions: List<app.cardkeep.domain.Subscription>) {
+    if (subscriptions.isEmpty()) return
+    val perMonth = subscriptions.sumOf { if (it.monthly) it.amountPaise else it.amountPaise / 12 }
+    SectionHeader("Subscriptions", trailing = "${Money.inr(perMonth)} a month")
+    Panel(padded = false) {
+        subscriptions.forEachIndexed { i, sub ->
+            if (i > 0) RowDivider()
+            ListRow(
+                Icons.Outlined.Autorenew, sub.name,
+                "${if (sub.monthly) "Monthly" else "Yearly"} · next around ${Dates.short(sub.next)}",
+                trailing = Money.inr(sub.amountPaise),
+            )
+        }
+    }
 }
