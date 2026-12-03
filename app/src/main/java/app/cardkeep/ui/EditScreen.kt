@@ -536,7 +536,8 @@ fun EditScreen(
             OutlinedTextField(
                 value = number,
                 onValueChange = { v ->
-                    number = v.filter(Char::isDigit).take(19)
+                    val typed = v.filter(Char::isDigit)
+                    number = typed.take(cardLength(CardNumbers.detectNetwork(typed)))
                     val d = number.filter(Char::isDigit)
                     CardNumbers.detectNetwork(d)?.let { if (!networkManual) network = it }
                     if (d.length >= 12) last4 = d.takeLast(4)
@@ -548,7 +549,7 @@ fun EditScreen(
                 isError = errors["number"] != null || numberWarning != null,
                 supportingText = (errors["number"] ?: numberWarning)?.let { { Text(it) } },
                 trailingIcon = { if (detected != null) NetworkMark(detected, Modifier.padding(end = 12.dp)) },
-                visualTransformation = CardNumberSpacing,
+                visualTransformation = cardGroups(detected),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -581,7 +582,8 @@ fun EditScreen(
                 )
                 OutlinedTextField(
                     value = cvv,
-                    onValueChange = { cvv = it.filter(Char::isDigit).take(4); clear("cvv") },
+                    // Amex has a 4-digit code, the others 3.
+                    onValueChange = { cvv = it.filter(Char::isDigit).take(if (network == "Amex") 4 else 3); clear("cvv") },
                     label = { Text("CVV") },
                     placeholder = { Text(if (stored[2]) "•••" else "123") },
                     singleLine = true,
@@ -941,18 +943,6 @@ private fun ErrorLine(text: String) = Text(
 )
 
 /** Shows digits in groups of four without putting spaces in the value (keeps the cursor sane). */
-private object CardNumberSpacing : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val raw = text.text
-        val out = raw.chunked(4).joinToString(" ")
-        val map = object : OffsetMapping {
-            override fun originalToTransformed(offset: Int) = if (offset == 0) 0 else (offset + (offset - 1) / 4).coerceAtMost(out.length)
-            override fun transformedToOriginal(offset: Int) = (offset - offset / 5).coerceIn(0, raw.length)
-        }
-        return TransformedText(AnnotatedString(out), map)
-    }
-}
-
 /**
  * Expiry digits as typed, read the way people type them: a first digit of 2-9 can only be a month, so
  * it becomes 0X and the next digit starts the year; "1" then 3-9 becomes 01 with that digit as the

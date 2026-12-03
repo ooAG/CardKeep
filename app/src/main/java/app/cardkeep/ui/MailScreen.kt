@@ -271,19 +271,19 @@ private fun AccountSheet(ledger: Ledger, account: MailAccount?, existing: List<S
             }
             if (adding) {
                 OutlinedTextField(
-                    user, { user = it.trim(); status = null }, label = { Text("Gmail address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    user, { user = it.trim().lowercase(); status = null }, label = { Text("Gmail address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     isError = duplicate, supportingText = if (duplicate) ({ Text("Already added") }) else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false),
                 )
             }
             OutlinedTextField(
-                password, { password = it; status = null }, label = { Text(if (adding || account?.ready != true) "App password" else "New app password") },
+                password, { password = cleanAppPassword(it); status = null }, label = { Text(if (adding || account?.ready != true) "App password" else "New app password") },
                 placeholder = { Text("16 letters") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
             )
             OutlinedTextField(
-                host, { host = it.trim() }, label = { Text("IMAP server") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                host, { host = it.trim().lowercase() }, label = { Text("IMAP server") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
             )
             status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (it.startsWith("Connected")) Good else Danger) }
@@ -389,11 +389,11 @@ private fun Setup(ledger: Ledger, cards: List<CardEntity>, onConnected: () -> Un
             Step(2, "Paste it here", null, reached = openedGoogle || user.isNotBlank() || password.isNotBlank()) {
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        user, { user = it.trim() }, label = { Text("Gmail address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        user, { user = it.trim().lowercase() }, label = { Text("Gmail address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false),
                     )
                     OutlinedTextField(
-                        password, { password = it; TypedMailPassword.value = it; status = null }, label = { Text("App password") },
+                        password, { password = cleanAppPassword(it); TypedMailPassword.value = password; status = null }, label = { Text("App password") },
                         placeholder = { Text("16 letters") }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
@@ -555,7 +555,7 @@ private fun Advanced(ledger: Ledger, cards: List<CardEntity>, onPasswords: () ->
         AnimatedVisibility(open && loaded) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    extra, { extra = it; status = null }, label = { Text("Extra sender addresses (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    extra, { extra = it.lowercase(); status = null }, label = { Text("Extra sender addresses (comma-separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     supportingText = {
                         val known = cards.map { it.issuer }.distinct().map(Issuers::byName).filter { it.senders.isNotEmpty() }
                         Text(if (known.isEmpty()) "No built-in senders for your banks" else "Built in: " + known.joinToString(", ") { it.name })

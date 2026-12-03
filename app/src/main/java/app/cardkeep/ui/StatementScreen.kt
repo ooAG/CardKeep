@@ -584,7 +584,10 @@ private fun LineDialog(t: Txn, onDismiss: () -> Unit, onSave: (Txn) -> Unit, onD
         onConfirm = { onSave(t.copy(epochDay = date!!.toEpochDay(), merchant = merchant.trim(), amountPaise = a!!, isCredit = credit)) },
     ) {
         DateField("Date", date, { date = it })
-        OutlinedTextField(merchant, { merchant = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            merchant, { merchant = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words),
+        )
         MoneyField("Amount", amount) { amount = it }
         Row(Modifier.fillMaxWidth().clickable { credit = !credit }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = credit, onCheckedChange = null)
