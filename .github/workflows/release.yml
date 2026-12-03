@@ -67,6 +67,11 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
+      # Unit tests first (parsers, alerts, billing): a failing test stops the release.
+      - name: Test
+        if: steps.check.outputs.skip != 'true'
+        run: gradle :app:testDebugUnitTest --no-daemon --console=plain
+
       - name: Signing key
         if: steps.check.outputs.skip != 'true'
         env:
