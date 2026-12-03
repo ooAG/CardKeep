@@ -730,14 +730,8 @@ fun EditScreen(
                         openLimit, { openLimit = !openLimit },
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                            Field(
-                                limit, { limit = it; clear("limit") }, "Credit limit", keyboard = KeyboardType.Decimal, prefix = "₹ ",
-                                modifier = Modifier.weight(1f), support = errors["limit"],
-                            )
-                            Field(
-                                outstanding, { outstanding = it; clear("outstanding") }, "Outstanding", keyboard = KeyboardType.Decimal, prefix = "₹ ",
-                                modifier = Modifier.weight(1f), support = errors["outstanding"],
-                            )
+                            MoneyField("Credit limit", limit, Modifier.weight(1f), errors["limit"]) { limit = it; clear("limit") }
+                            MoneyField("Outstanding", outstanding, Modifier.weight(1f), errors["outstanding"]) { outstanding = it; clear("outstanding") }
                         }
                         Text(
                             "Leave blank if you don't know. Imported statements fill these in.",

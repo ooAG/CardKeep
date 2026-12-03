@@ -134,7 +134,7 @@ fun SpendSheet(
 
         if (foreign) {
             OutlinedTextField(
-                amount, { amount = it }, label = { Text("Amount") }, prefix = { Text("${spend?.currency} ") }, singleLine = true,
+                amount, { amount = cleanAmount(it) }, label = { Text("Amount") }, prefix = { Text("${spend?.currency} ") }, singleLine = true,
                 isError = amount.isNotBlank() && paise == null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
             )
