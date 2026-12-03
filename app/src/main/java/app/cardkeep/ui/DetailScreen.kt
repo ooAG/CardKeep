@@ -1,6 +1,8 @@
 package app.cardkeep.ui
 
 import app.cardkeep.data.CardKind
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.outlined.Autorenew
 import app.cardkeep.data.hasDues
 import app.cardkeep.data.isCredit
 import android.content.ClipData
@@ -166,6 +168,17 @@ fun DetailScreen(
     val stmts = statements.filter { it.cardId == c.id }.sortedByDescending { it.statementEpochDay }
     val latest = stmts.firstOrNull()
     val minDue = latest?.takeIf { it.dueEpochDay == d.dueDate.toEpochDay() }?.minDuePaise
+    // Repeating charges, from statement lines and logged spends alike.
+    val allTxns by repo.ledger.txns.collectAsStateWithLifecycle(initialValue = emptyList())
+    val allSpends by repo.spendLog.spends.collectAsStateWithLifecycle(initialValue = emptyList())
+    val subscriptions = remember(allTxns, allSpends, c.id) {
+        app.cardkeep.domain.Subscriptions.find(
+            allTxns.filter { it.cardId == c.id && !it.isCredit && it.kind == app.cardkeep.ingest.TxnKind.SPEND }
+                .map { app.cardkeep.domain.Charge(it.epochDay, it.merchant, it.amountPaise) } +
+                allSpends.filter { it.cardId == c.id && it.currency == "INR" && app.cardkeep.ingest.TxnKind.spendSign(it.kind, it.isCredit) > 0 }
+                    .map { app.cardkeep.domain.Charge(it.epochDay, it.merchant, it.amountPaise) },
+        )
+    }
 
     suspend fun unlock(title: String): SecretDraft? {
         val sec = secret ?: return null
@@ -363,6 +376,21 @@ fun DetailScreen(
                         InfoTile(
                             if (stmts.count { it.cashbackPaise != null } > 1) "Cashback (${stmts.count { it.cashbackPaise != null }} statements)" else "Cashback",
                             Money.inr(cashbackTotal, true), Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            if (subscriptions.isNotEmpty()) {
+                val perMonth = subscriptions.sumOf { if (it.monthly) it.amountPaise else it.amountPaise / 12 }
+                SectionHeader("Subscriptions", trailing = "${Money.inr(perMonth)} a month")
+                Panel(padded = false) {
+                    subscriptions.forEachIndexed { i, sub ->
+                        if (i > 0) RowDivider()
+                        ListRow(
+                            Icons.Outlined.Autorenew, sub.name,
+                            "${if (sub.monthly) "Monthly" else "Yearly"} · next around ${Dates.short(sub.next)}",
+                            trailing = Money.inr(sub.amountPaise),
                         )
                     }
                 }
