@@ -114,3 +114,28 @@ fun cleanPan(input: String): String {
 
 /** App passwords show as "abcd efgh ijkl mnop": the spaces aren't part of it. */
 fun cleanAppPassword(input: String) = input.filterNot(Char::isWhitespace)
+
+/**
+ * Applies [clean] to an edit and keeps the cursor where the typing was. A cursor at the end stays at the
+ * end, however much the text grew or shrank ("5" becoming "05" puts it after the 5, not between); one in
+ * the middle moves by the change in length after it.
+ */
+fun formatEdit(edit: androidx.compose.ui.text.input.TextFieldValue, clean: (String) -> String): androidx.compose.ui.text.input.TextFieldValue {
+    val out = clean(edit.text)
+    val atEnd = edit.selection.end >= edit.text.length
+    val cursor = if (atEnd) out.length else (edit.selection.end + out.length - edit.text.length).coerceIn(0, out.length)
+    return androidx.compose.ui.text.input.TextFieldValue(out, androidx.compose.ui.text.TextRange(cursor))
+}
+
+/**
+ * Field state for a formatted text field whose value lives with the caller: it follows the caller's value
+ * when that changes from outside (a scan, a reset), and otherwise keeps the cursor from [formatEdit].
+ */
+@androidx.compose.runtime.Composable
+fun rememberFieldState(value: String): androidx.compose.runtime.MutableState<androidx.compose.ui.text.input.TextFieldValue> {
+    val state = androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length)))
+    }
+    if (state.value.text != value) state.value = androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length))
+    return state
+}

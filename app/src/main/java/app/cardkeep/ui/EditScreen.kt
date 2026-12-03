@@ -564,10 +564,13 @@ fun EditScreen(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                var expiryField by rememberFieldState(expiry.filter(Char::isDigit))
                 OutlinedTextField(
-                    value = expiry.filter(Char::isDigit),
-                    onValueChange = { v ->
-                        val d = expiryDigits(v)
+                    value = expiryField,
+                    onValueChange = { e ->
+                        // "5" becomes "05" with the cursor after it (past the slash), not left between.
+                        expiryField = formatEdit(e, ::expiryDigits)
+                        val d = expiryField.text
                         expiry = if (d.length > 2) d.take(2) + "/" + d.drop(2) else d
                         clear("expiry")
                     },

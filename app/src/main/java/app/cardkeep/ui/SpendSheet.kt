@@ -133,8 +133,9 @@ fun SpendSheet(
         if (spend != null) SpendInfo(spend) { scope.launch { log.dismiss(spend); onDismiss() } }
 
         if (foreign) {
+            var field by rememberFieldState(amount)
             OutlinedTextField(
-                amount, { amount = cleanAmount(it) }, label = { Text("Amount") }, prefix = { Text("${spend?.currency} ") }, singleLine = true,
+                field, { e -> field = formatEdit(e, ::cleanAmount); amount = field.text }, label = { Text("Amount") }, prefix = { Text("${spend?.currency} ") }, singleLine = true,
                 isError = amount.isNotBlank() && paise == null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
             )

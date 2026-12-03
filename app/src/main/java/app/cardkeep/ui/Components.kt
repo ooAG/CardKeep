@@ -166,8 +166,9 @@ fun MoneyField(
     label: String, value: String, modifier: Modifier = Modifier.fillMaxWidth(), support: String? = null,
     onChange: (String) -> Unit,
 ) {
+    var field by rememberFieldState(value)
     OutlinedTextField(
-        value, { onChange(cleanAmount(it)) }, label = { Text(label) }, prefix = { Text("₹ ") }, singleLine = true,
+        field, { e -> field = formatEdit(e, ::cleanAmount); onChange(field.text) }, label = { Text(label) }, prefix = { Text("₹ ") }, singleLine = true,
         isError = support != null, supportingText = support?.let { { Text(it) } },
         visualTransformation = IndianGrouping,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = modifier,

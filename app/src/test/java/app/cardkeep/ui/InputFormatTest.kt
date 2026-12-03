@@ -51,4 +51,22 @@ class InputFormatTest {
     @Test fun appPassword() {
         assertEquals("abcdefghijklmnop", cleanAppPassword("abcd efgh ijkl mnop"))
     }
+
+    private fun typed(text: String, cursor: Int = text.length) =
+        androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(cursor))
+
+    @Test fun cursorFollowsGrowth() {
+        // Typing 5 into an empty expiry: "05", cursor after the 5 (shown after the slash).
+        val e = formatEdit(typed("5"), ::expiryDigits)
+        assertEquals("05", e.text)
+        assertEquals(2, e.selection.end)
+        assertEquals(3, ExpirySlash.filter(AnnotatedString(e.text)).offsetMapping.originalToTransformed(e.selection.end))
+        // "." on an empty amount: "0.", cursor after the point.
+        val a = formatEdit(typed("."), ::cleanAmount)
+        assertEquals("0.", a.text)
+        assertEquals(2, a.selection.end)
+        // Typing in the middle keeps the cursor there.
+        val m = formatEdit(typed("1250", 2), ::cleanAmount)
+        assertEquals(2, m.selection.end)
+    }
 }
