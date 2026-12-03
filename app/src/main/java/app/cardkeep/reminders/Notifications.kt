@@ -82,10 +82,21 @@ object Notifications {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         val review = s.status != app.cardkeep.data.Ledger.STATUS_OK
-        val title = if (review) "${card.nickname} statement needs a look" else "${card.nickname} statement"
+        val total = s.totalDuePaise
+        val due = s.dueEpochDay?.let { java.time.LocalDate.ofEpochDay(it) }
+        // "Regalia Gold bill: ₹18,642.50" / "Due Sat, 6 Dec, in 4 days"; a statement in credit has nothing to pay.
+        val title = when {
+            review -> "${card.nickname} statement needs a look"
+            total != null && total <= 0 -> "${card.nickname} statement: nothing to pay"
+            total != null -> "${card.nickname} bill: ${Money.inr(total, true)}"
+            else -> "${card.nickname} statement"
+        }
         val text = buildString {
-            s.totalDuePaise?.let { append(Money.inr(it, true)) }
-            s.dueEpochDay?.let { append(" due ").append(Dates.weekday(java.time.LocalDate.ofEpochDay(it))) }
+            if (due != null && (total == null || total > 0)) {
+                append("Due ").append(Dates.weekday(due))
+                val days = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(), due)
+                if (days >= 0) append(", ").append(Dates.relative(days))
+            }
             if (review) append(if (isEmpty()) s.note else ". " + s.note)
         }
         val open = PendingIntent.getActivity(
