@@ -12,6 +12,7 @@ import app.cardkeep.data.Card
 import app.cardkeep.data.Spend
 import app.cardkeep.data.SpendSource
 import app.cardkeep.ingest.TxnKind
+import app.cardkeep.reminders.CreditUseAlert
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -62,6 +63,7 @@ object AlertIngest {
         }
         log.record(alert, card, source, receivedAt)?.also {
             if (it.kind == TxnKind.PAYMENT) app.repo.autoMarkPaid(card.id)
+            else if (TxnKind.spendSign(it.kind, it.isCredit) > 0) CreditUseAlert.check(app, app, card)
         }
     }
 
@@ -81,6 +83,7 @@ object AlertIngest {
         }
         log.record(alert, card, SpendSource.EMAIL, receivedAt)?.also {
             if (it.kind == TxnKind.PAYMENT) app.repo.autoMarkPaid(card.id)
+            else if (TxnKind.spendSign(it.kind, it.isCredit) > 0) CreditUseAlert.check(app, app, card)
         }
     }
 
