@@ -312,7 +312,7 @@ fun DetailScreen(
             if (!billOpen) CardSpendLog(c, onOpenSpends, Modifier.padding(bottom = 12.dp))
 
             // Due hero
-            if (!archived && c.hasDues) DueHero(cw, minDue, onPay = { payDialog = true })
+            if (!archived && c.hasDues) DueHero(cw, minDue, app.cardkeep.domain.Streak.onTime(c.id, statements, payments), onPay = { payDialog = true })
             else if (!archived && c.isCredit) {
                 // Added without a due date: no cycle to show, so ask for one.
                 Panel {
@@ -491,7 +491,7 @@ fun DetailScreen(
 }
 
 @Composable
-private fun DueHero(cw: CardWithDue, minDue: Long?, onPay: () -> Unit) {
+private fun DueHero(cw: CardWithDue, minDue: Long?, streak: Int, onPay: () -> Unit) {
     val d = cw.due
     val c = cw.card
     val accent = when {
@@ -507,6 +507,7 @@ private fun DueHero(cw: CardWithDue, minDue: Long?, onPay: () -> Unit) {
                 Icons.Outlined.CheckCircle, "Last bill paid",
                 "Statement ${Dates.short(d.statementDate)} · next due ${Dates.short(d.dueDate)}",
                 iconTint = Good,
+                action = if (streak >= 2) ({ StatusPill("$streak on time", Good) }) else null,
             )
         }
         return
@@ -552,6 +553,11 @@ private fun DueHero(cw: CardWithDue, minDue: Long?, onPay: () -> Unit) {
                 }
                 Spacer(Modifier.height(14.dp))
                 Button(onClick = onPay, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(if (c.outstandingPaise <= 0) "Mark as settled" else "Mark as paid") }
+                // A run worth keeping: shown from two bills on.
+                if (streak >= 2) Text(
+                    "Last $streak bills paid on time", style = MaterialTheme.typography.bodySmall, color = Good,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
             }
         }
     }
