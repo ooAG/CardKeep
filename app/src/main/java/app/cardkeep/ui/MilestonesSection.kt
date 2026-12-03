@@ -153,7 +153,7 @@ fun MilestonesSection(
             data.milestones.forEach { m ->
                 if (divider()) HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(start = 82.dp))
                 val p = Milestones.progress(m.targetPaise, Milestones.window(m, fee, today), data.purchases, data.statements, today)
-                MilestoneRow(m, p, today) { editing = m }
+                MilestoneRow(m, p, today, history(m, fee, data, today)) { editing = m }
             }
         }
     }
@@ -311,7 +311,7 @@ private fun Ring(share: Float, color: Color, done: Boolean) {
 
 /** One of the user's milestones: a ring, its name and reward, how far along, and how its last few periods went. */
 @Composable
-private fun MilestoneRow(m: Milestone, p: Progress, today: LocalDate, onClick: () -> Unit) {
+private fun MilestoneRow(m: Milestone, p: Progress, today: LocalDate, past: List<Period>, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val color = when {
         p.reached -> Good
@@ -338,6 +338,61 @@ private fun MilestoneRow(m: Milestone, p: Progress, today: LocalDate, onClick: (
                 },
                 style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
             )
+            if (past.size > 1) Periods(past, Modifier.padding(top = 10.dp))
+        }
+    }
+}
+
+/** One period of a repeating milestone: its label, and whether the target was met (null: still running). */
+private class Period(val label: String, val met: Boolean?)
+
+private val monthName = java.time.format.DateTimeFormatter.ofPattern("MMM", java.util.Locale.ENGLISH)
+
+/**
+ * The current period and up to three before it, oldest first, for monthly and quarterly milestones. Only
+ * periods since the milestone was set up: no ticks for time before there was a target.
+ */
+private fun history(m: Milestone, fee: CardFee?, data: MilestoneData, today: LocalDate): List<Period> {
+    if (m.period != MilestonePeriod.MONTH && m.period != MilestonePeriod.QUARTER) return emptyList()
+    val created = LocalDate.ofEpochDay(m.startEpochDay)
+    val out = ArrayDeque<Period>()
+    var day = today
+    repeat(4) { i ->
+        val w = Milestones.window(m, fee, day)
+        val end = w.end ?: return@repeat
+        if (!end.isAfter(created)) return out.toList()
+        val label = if (m.period == MilestonePeriod.MONTH) w.start.format(monthName)
+        else w.start.format(monthName) + "–" + end.minusDays(1).format(monthName)
+        val met = if (i == 0) null else Milestones.progress(m.targetPaise, w, data.purchases, data.statements, today).reached
+        out.addFirst(Period(label, met))
+        day = w.start.minusDays(1)
+    }
+    return out.toList()
+}
+
+/** Period dots: met (green), missed (muted), and the current one ringed. */
+@Composable
+private fun Periods(periods: List<Period>, modifier: Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Row(modifier.semantics(mergeDescendants = true) {
+        contentDescription = periods.joinToString(", ") { "${it.label} " + when (it.met) { true -> "met"; false -> "missed"; null -> "now" } }
+    }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        periods.forEach { p ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(8.dp).clip(CircleShape).then(
+                        when (p.met) {
+                            true -> Modifier.background(Good)
+                            false -> Modifier.background(scheme.outline)
+                            null -> Modifier.border(1.5.dp, scheme.onSurface, CircleShape)
+                        },
+                    ),
+                )
+                Text(
+                    p.label, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
         }
     }
 }
