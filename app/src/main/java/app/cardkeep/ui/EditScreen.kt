@@ -536,7 +536,8 @@ fun EditScreen(
             OutlinedTextField(
                 value = number,
                 onValueChange = { v ->
-                    number = v.filter(Char::isDigit).take(19)
+                    val typed = v.filter(Char::isDigit)
+                    number = typed.take(cardLength(CardNumbers.detectNetwork(typed)))
                     val d = number.filter(Char::isDigit)
                     CardNumbers.detectNetwork(d)?.let { if (!networkManual) network = it }
                     if (d.length >= 12) last4 = d.takeLast(4)
@@ -548,7 +549,7 @@ fun EditScreen(
                 isError = errors["number"] != null || numberWarning != null,
                 supportingText = (errors["number"] ?: numberWarning)?.let { { Text(it) } },
                 trailingIcon = { if (detected != null) NetworkMark(detected, Modifier.padding(end = 12.dp)) },
-                visualTransformation = CardNumberSpacing,
+                visualTransformation = cardGroups(detected),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -563,10 +564,13 @@ fun EditScreen(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                var expiryField by rememberFieldState(expiry.filter(Char::isDigit))
                 OutlinedTextField(
-                    value = expiry.filter(Char::isDigit),
-                    onValueChange = { v ->
-                        val d = v.filter(Char::isDigit).take(4)
+                    value = expiryField,
+                    onValueChange = { e ->
+                        // "5" becomes "05" with the cursor after it (past the slash), not left between.
+                        expiryField = formatEdit(e, ::expiryDigits)
+                        val d = expiryField.text
                         expiry = if (d.length > 2) d.take(2) + "/" + d.drop(2) else d
                         clear("expiry")
                     },
@@ -574,14 +578,15 @@ fun EditScreen(
                     placeholder = { Text(if (stored[1]) "••/••" else "MM/YY") },
                     singleLine = true,
                     isError = errors["expiry"] != null,
-                    supportingText = errors["expiry"]?.let { { Text(it) } },
+                    supportingText = (errors["expiry"] ?: expiredNote(expiry))?.let { { Text(it) } },
                     visualTransformation = ExpirySlash,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, autoCorrectEnabled = false),
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
                     value = cvv,
-                    onValueChange = { cvv = it.filter(Char::isDigit).take(4); clear("cvv") },
+                    // Amex has a 4-digit code, the others 3.
+                    onValueChange = { cvv = it.filter(Char::isDigit).take(if (network == "Amex") 4 else 3); clear("cvv") },
                     label = { Text("CVV") },
                     placeholder = { Text(if (stored[2]) "•••" else "123") },
                     singleLine = true,
@@ -730,14 +735,8 @@ fun EditScreen(
                         openLimit, { openLimit = !openLimit },
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                            Field(
-                                limit, { limit = it; clear("limit") }, "Credit limit", keyboard = KeyboardType.Decimal, prefix = "₹ ",
-                                modifier = Modifier.weight(1f), support = errors["limit"],
-                            )
-                            Field(
-                                outstanding, { outstanding = it; clear("outstanding") }, "Outstanding", keyboard = KeyboardType.Decimal, prefix = "₹ ",
-                                modifier = Modifier.weight(1f), support = errors["outstanding"],
-                            )
+                            MoneyField("Credit limit", limit, Modifier.weight(1f), errors["limit"]) { limit = it; clear("limit") }
+                            MoneyField("Outstanding", outstanding, Modifier.weight(1f), errors["outstanding"]) { outstanding = it; clear("outstanding") }
                         }
                         Text(
                             "Leave blank if you don't know. Imported statements fill these in.",
@@ -947,25 +946,33 @@ private fun ErrorLine(text: String) = Text(
 )
 
 /** Shows digits in groups of four without putting spaces in the value (keeps the cursor sane). */
-private object CardNumberSpacing : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val raw = text.text
-        val out = raw.chunked(4).joinToString(" ")
-        val map = object : OffsetMapping {
-            override fun originalToTransformed(offset: Int) = if (offset == 0) 0 else (offset + (offset - 1) / 4).coerceAtMost(out.length)
-            override fun transformedToOriginal(offset: Int) = (offset - offset / 5).coerceIn(0, raw.length)
-        }
-        return TransformedText(AnnotatedString(out), map)
-    }
+/**
+ * Expiry digits as typed, read the way people type them: a first digit of 2-9 can only be a month, so
+ * it becomes 0X and the next digit starts the year; "1" then 3-9 becomes 01 with that digit as the
+ * year; a month of 00 isn't taken. Up to 4 digits, MMYY.
+ */
+internal fun expiryDigits(input: String): String {
+    var d = input.filter(Char::isDigit)
+    if (d.isNotEmpty() && d[0] in '2'..'9') d = "0$d"
+    if (d.length >= 2 && d[0] == '1' && d[1] in '3'..'9') d = "01" + d.drop(1)
+    if (d.startsWith("00")) d = "0" + d.drop(2)
+    return d.take(4)
 }
 
-/** Expiry digits "MMYY" shown as "MM/YY"; the value itself stays digits only. */
-private object ExpirySlash : VisualTransformation {
+/** "Expired" for an MM/YY before this month; shown as a note, not an error, since old cards can be kept. */
+private fun expiredNote(expiry: String): String? {
+    val m = Regex("""(0[1-9]|1[0-2])/(\d{2})""").matchEntire(expiry.trim()) ?: return null
+    val ym = java.time.YearMonth.of(2000 + m.groupValues[2].toInt(), m.groupValues[1].toInt())
+    return if (ym.isBefore(java.time.YearMonth.now())) "This card has expired" else null
+}
+
+/** Expiry digits "MMYY" shown as "MM/YY", the slash appearing once the month is complete; the value stays digits only. */
+internal object ExpirySlash : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
-        val out = if (raw.length > 2) raw.take(2) + "/" + raw.drop(2) else raw
+        val out = if (raw.length >= 2) raw.take(2) + "/" + raw.drop(2) else raw
         val map = object : OffsetMapping {
-            override fun originalToTransformed(offset: Int) = (if (offset <= 2) offset else offset + 1).coerceAtMost(out.length)
+            override fun originalToTransformed(offset: Int) = (if (offset < 2) offset else offset + 1).coerceAtMost(out.length)
             override fun transformedToOriginal(offset: Int) = (if (offset <= 2) offset else offset - 1).coerceIn(0, raw.length)
         }
         return TransformedText(AnnotatedString(out), map)

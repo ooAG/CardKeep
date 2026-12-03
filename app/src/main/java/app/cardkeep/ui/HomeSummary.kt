@@ -42,6 +42,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,7 +94,8 @@ internal fun HomeSummary(credit: List<CardWithDue>, onOpen: (Long) -> Unit, onSp
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
     Panel(Modifier.padding(horizontal = Gutter), padded = false) {
-        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp)) {
+        // Read as one: "To pay, ₹53,462, ₹16,072 not billed yet" (the View spends button stays its own stop).
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp).semantics(mergeDescendants = true) { heading() }) {
             when {
                 billed -> {
                     Text("To pay", style = MaterialTheme.typography.labelLarge, color = muted)
@@ -255,6 +258,7 @@ private fun CreditUsed(credit: List<CardWithDue>, spends: Map<Long, PeriodSpend>
 
     Column(
         Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Hide cards" else "Show cards") { open = !open }
+            .semantics { stateDescription = if (open) "Showing each card" else "Tap for each card" }
             .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -142,6 +142,14 @@ object Backup {
                     .put("receivedAt", l.receivedAt).put("outcome", l.outcome).put("detail", l.detail)
                     .putOpt("statementId", l.statementId).put("at", l.at)
             }))
+            .put("cardFees", JSONArray(db.milestones().fees().map { f ->
+                JSONObject().put("cardId", f.cardId).put("lifetimeFree", f.lifetimeFree).putOpt("feePaise", f.feePaise)
+                    .putOpt("waiverPaise", f.waiverPaise).putOpt("yearStartMonth", f.yearStartMonth).putOpt("yearStartDay", f.yearStartDay)
+            }))
+            .put("milestones", JSONArray(db.milestones().milestones().map { m ->
+                JSONObject().put("id", m.id).put("cardId", m.cardId).put("name", m.name).put("targetPaise", m.targetPaise)
+                    .put("period", m.period).put("reward", m.reward).put("startEpochDay", m.startEpochDay)
+            }))
             .put("spends", JSONArray(d.spends().map { s ->
                 JSONObject().put("id", s.id).put("cardId", s.cardId).put("atMillis", s.atMillis).put("epochDay", s.epochDay)
                     .put("amountPaise", s.amountPaise).put("isCredit", s.isCredit).put("kind", s.kind).put("currency", s.currency)
@@ -249,6 +257,18 @@ object Backup {
                 )
             }.filter { it.outcome !in PENDING_PDF_OUTCOMES })
             d.putSenderCards(map("senderCards") { SenderCard(it.getString("sender"), it.getLong("cardId")) })
+            // Milestones (backups from before them have none).
+            val ms = db.milestones()
+            ms.clearFees(); ms.clearMilestones()
+            ms.putFees(map("cardFees") { f ->
+                CardFee(
+                    f.getLong("cardId"), f.optBoolean("lifetimeFree"), f.lOrNull("feePaise"), f.lOrNull("waiverPaise"),
+                    f.lOrNull("yearStartMonth")?.toInt(), f.lOrNull("yearStartDay")?.toInt(),
+                )
+            })
+            ms.putMilestones(map("milestones") { m ->
+                Milestone(m.getLong("id"), m.getLong("cardId"), m.getString("name"), m.getLong("targetPaise"), m.getString("period"), m.optString("reward"), m.getLong("startEpochDay"))
+            })
             d.putSpends(map("spends") { s ->
                 Spend(
                     id = s.getLong("id"), cardId = s.getLong("cardId"), atMillis = s.getLong("atMillis"), epochDay = s.getLong("epochDay"),

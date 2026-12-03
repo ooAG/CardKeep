@@ -12,11 +12,23 @@ val keyProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-// versionCode counts commits, so every build from a newer commit installs as an update.
-// CI checks out full history for this; without git it falls back to 1.
-val commitCount: Int = runCatching {
-    providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }.standardOutput.asText.get().trim().toInt()
-}.getOrDefault(1)
+// versionCode comes from versionName (1.2.0 -> 1_020_000) plus the commits since versionName last changed
+// (up to 999). Each release outranks the one before, builds in between still install as updates, and
+// rewriting history can't drop a build below an earlier release. CI checks out full history; without
+// git the count is 0.
+fun git(vararg args: String): String? = runCatching {
+    providers.exec { commandLine("git", *args) }.standardOutput.asText.get().trim()
+}.getOrNull()
+
+val commitsSinceBump: Int = git("log", "-1", "--format=%H", "-G", "versionName = \"", "--", ":/app/build.gradle.kts")
+    ?.takeIf { it.isNotEmpty() }
+    ?.let { git("rev-list", "--count", "$it..HEAD")?.toIntOrNull() }
+    ?: 0
+
+fun versionCodeOf(name: String): Int {
+    val (major, minor, patch) = (name.split('.').map { it.toInt() } + listOf(0, 0, 0)).take(3)
+    return major * 1_000_000 + minor * 10_000 + patch * 1_000 + commitsSinceBump.coerceAtMost(999)
+}
 
 android {
     namespace = "app.cardkeep"
@@ -26,8 +38,8 @@ android {
         applicationId = "app.cardkeep"
         minSdk = 26
         targetSdk = 36
-        versionCode = commitCount
-        versionName = "1.2.0" // bump by hand for releases
+        versionName = "1.3.0" // bump by hand for releases
+        versionCode = versionCodeOf(versionName!!)
         androidResources { localeFilters += "en" }
     }
 

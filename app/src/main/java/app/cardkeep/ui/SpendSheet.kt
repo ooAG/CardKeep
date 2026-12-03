@@ -133,13 +133,17 @@ fun SpendSheet(
         if (spend != null) SpendInfo(spend) { scope.launch { log.dismiss(spend); onDismiss() } }
 
         if (foreign) {
+            var field by rememberFieldState(amount)
             OutlinedTextField(
-                amount, { amount = it }, label = { Text("Amount") }, prefix = { Text("${spend?.currency} ") }, singleLine = true,
+                field, { e -> field = formatEdit(e, ::cleanAmount); amount = field.text }, label = { Text("Amount") }, prefix = { Text("${spend?.currency} ") }, singleLine = true,
                 isError = amount.isNotBlank() && paise == null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
             )
         } else MoneyField("Amount", amount) { amount = it }
-        OutlinedTextField(merchant, { merchant = it }, label = { Text("Merchant") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            merchant, { merchant = it }, label = { Text("Merchant") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words),
+        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DateField("Date", date, { date = it }, Modifier.weight(1f))

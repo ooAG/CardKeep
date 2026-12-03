@@ -108,7 +108,7 @@ fun PasswordsScreen(ledger: Ledger, onBack: () -> Unit) {
                     DateField("Date of birth", dob, { dob = it }, initialPick = LocalDate.of(1990, 1, 1), clearable = true)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedTextField(
-                            pan, { pan = it.uppercase().filter(Char::isLetterOrDigit).take(10) }, label = { Text("PAN") }, singleLine = true,
+                            pan, { pan = cleanPan(it) }, label = { Text("PAN") }, singleLine = true,
                             modifier = Modifier.weight(1f),
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
                         )

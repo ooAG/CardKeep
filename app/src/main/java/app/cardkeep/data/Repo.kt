@@ -19,6 +19,14 @@ class Repo(private val dao: CardDao, private val ledgerDao: LedgerDao, private v
 
     val spendLog = SpendLog(CardsApp.from(context).db.spends(), ledgerDao)
 
+    // ---- Milestones ----
+    private val milestoneDao get() = CardsApp.from(context).db.milestones()
+    val cardFees: Flow<List<CardFee>> get() = milestoneDao.observeFees()
+    val milestones: Flow<List<Milestone>> get() = milestoneDao.observeMilestones()
+    suspend fun saveFee(f: CardFee) = milestoneDao.upsertFee(f)
+    suspend fun saveMilestone(m: Milestone) = milestoneDao.upsertMilestone(m)
+    suspend fun deleteMilestone(m: Milestone) = milestoneDao.deleteMilestone(m)
+
     /** Every card, archived included (for history: activity, statements, detail). */
     val everyCard: Flow<List<CardWithDue>> =
         combine(dao.observeCards(), dao.observePayments(), ledgerDao.observeStatements()) { cards, payments, statements ->

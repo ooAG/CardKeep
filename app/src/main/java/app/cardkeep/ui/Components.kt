@@ -157,12 +157,20 @@ fun StatusPill(text: String, color: Color, onClick: (() -> Unit)? = null) {
     }
 }
 
-/** Rupee amount input: ₹ prefix, decimal keyboard, flags what doesn't parse. */
+/**
+ * Rupee amount input: ₹ prefix, decimal keyboard, Indian commas as you type (1,00,000.50). Only digits
+ * and one decimal point get in, so the value always parses. [support] shows under it, as an error.
+ */
 @Composable
-fun MoneyField(label: String, value: String, modifier: Modifier = Modifier.fillMaxWidth(), onChange: (String) -> Unit) {
+fun MoneyField(
+    label: String, value: String, modifier: Modifier = Modifier.fillMaxWidth(), support: String? = null,
+    onChange: (String) -> Unit,
+) {
+    var field by rememberFieldState(value)
     OutlinedTextField(
-        value, onChange, label = { Text(label) }, prefix = { Text("₹ ") }, singleLine = true,
-        isError = value.isNotBlank() && Money.parse(value) == null,
+        field, { e -> field = formatEdit(e, ::cleanAmount); onChange(field.text) }, label = { Text(label) }, prefix = { Text("₹ ") }, singleLine = true,
+        isError = support != null, supportingText = support?.let { { Text(it) } },
+        visualTransformation = IndianGrouping,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = modifier,
     )
 }

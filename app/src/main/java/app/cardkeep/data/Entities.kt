@@ -334,3 +334,44 @@ data class AlertMiss(
     val reason: String,
     val source: String,
 )
+
+/**
+ * A card's annual fee terms, for the fee waiver milestone. [lifetimeFree]: no fee at all. The card year
+ * starts each year on [yearStartMonth]/[yearStartDay] (the fee's anniversary).
+ */
+@Entity(
+    tableName = "card_fees",
+    foreignKeys = [ForeignKey(Card::class, ["id"], ["cardId"], onDelete = ForeignKey.CASCADE)],
+)
+data class CardFee(
+    @PrimaryKey val cardId: Long,
+    val lifetimeFree: Boolean = false,
+    val feePaise: Long? = null,
+    val waiverPaise: Long? = null,
+    val yearStartMonth: Int? = null,
+    val yearStartDay: Int? = null,
+)
+
+/** A spend target on a card: [targetPaise] each [period] (MilestonePeriod), for [reward] (free text). */
+@Entity(
+    tableName = "milestones",
+    foreignKeys = [ForeignKey(Card::class, ["id"], ["cardId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("cardId")],
+)
+data class Milestone(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val cardId: Long,
+    val name: String,
+    val targetPaise: Long,
+    val period: String,
+    val reward: String = "",
+    /** When it was set up: a one-off ("once") counts spends from here. */
+    val startEpochDay: Long,
+)
+
+object MilestonePeriod {
+    const val MONTH = "month"
+    const val QUARTER = "quarter"
+    const val YEAR = "year"
+    const val ONCE = "once"
+}

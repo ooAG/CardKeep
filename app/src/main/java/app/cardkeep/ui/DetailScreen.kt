@@ -1,6 +1,8 @@
 package app.cardkeep.ui
 
 import app.cardkeep.data.CardKind
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.outlined.Autorenew
 import app.cardkeep.data.hasDues
 import app.cardkeep.data.isCredit
 import android.content.ClipData
@@ -166,6 +168,28 @@ fun DetailScreen(
     val stmts = statements.filter { it.cardId == c.id }.sortedByDescending { it.statementEpochDay }
     val latest = stmts.firstOrNull()
     val minDue = latest?.takeIf { it.dueEpochDay == d.dueDate.toEpochDay() }?.minDuePaise
+    // Repeating charges, from statement lines and logged spends alike.
+    val allTxns by repo.ledger.txns.collectAsStateWithLifecycle(initialValue = emptyList())
+    val allSpends by repo.spendLog.spends.collectAsStateWithLifecycle(initialValue = emptyList())
+    val fees by repo.cardFees.collectAsStateWithLifecycle(initialValue = emptyList())
+    val allMilestones by repo.milestones.collectAsStateWithLifecycle(initialValue = emptyList())
+    val milestoneData = remember(allTxns, allSpends, statements, fees, allMilestones, c.id) {
+        MilestoneData(
+            fee = fees.firstOrNull { it.cardId == c.id },
+            milestones = allMilestones.filter { it.cardId == c.id },
+            purchases = app.cardkeep.domain.Milestones.purchases(c.id, allTxns, allSpends, statements),
+            statements = statements.filter { it.cardId == c.id },
+            feeFound = app.cardkeep.domain.Milestones.feeCharged(c.id, allTxns),
+        )
+    }
+    val subscriptions = remember(allTxns, allSpends, c.id) {
+        app.cardkeep.domain.Subscriptions.find(
+            allTxns.filter { it.cardId == c.id && !it.isCredit && it.kind == app.cardkeep.ingest.TxnKind.SPEND }
+                .map { app.cardkeep.domain.Charge(it.epochDay, it.merchant, it.amountPaise) } +
+                allSpends.filter { it.cardId == c.id && it.currency == "INR" && app.cardkeep.ingest.TxnKind.spendSign(it.kind, it.isCredit) > 0 }
+                    .map { app.cardkeep.domain.Charge(it.epochDay, it.merchant, it.amountPaise) },
+        )
+    }
 
     suspend fun unlock(title: String): SecretDraft? {
         val sec = secret ?: return null
@@ -312,7 +336,7 @@ fun DetailScreen(
             if (!billOpen) CardSpendLog(c, onOpenSpends, Modifier.padding(bottom = 12.dp))
 
             // Due hero
-            if (!archived && c.hasDues) DueHero(cw, minDue, onPay = { payDialog = true })
+            if (!archived && c.hasDues) DueHero(cw, minDue, app.cardkeep.domain.Streak.onTime(c.id, statements, payments), onPay = { payDialog = true })
             else if (!archived && c.isCredit) {
                 // Added without a due date: no cycle to show, so ask for one.
                 Panel {
@@ -367,6 +391,17 @@ fun DetailScreen(
                     }
                 }
             }
+
+            if (c.isCredit && !archived) {
+                MilestonesSection(
+                    c, milestoneData,
+                    onSaveFee = { f -> scope.launch { repo.saveFee(f) } },
+                    onSaveMilestone = { m -> scope.launch { repo.saveMilestone(m) } },
+                    onDeleteMilestone = { m -> scope.launch { repo.deleteMilestone(m) } },
+                )
+            }
+
+            SubscriptionsPanel(subscriptions)
 
             // Billing grid (credit) or just the basics (debit / prepaid)
             SectionHeader(if (c.isCredit) "Billing" else "Card")
@@ -491,7 +526,7 @@ fun DetailScreen(
 }
 
 @Composable
-private fun DueHero(cw: CardWithDue, minDue: Long?, onPay: () -> Unit) {
+internal fun DueHero(cw: CardWithDue, minDue: Long?, streak: Int, onPay: () -> Unit) {
     val d = cw.due
     val c = cw.card
     val accent = when {
@@ -507,6 +542,7 @@ private fun DueHero(cw: CardWithDue, minDue: Long?, onPay: () -> Unit) {
                 Icons.Outlined.CheckCircle, "Last bill paid",
                 "Statement ${Dates.short(d.statementDate)} · next due ${Dates.short(d.dueDate)}",
                 iconTint = Good,
+                action = if (streak >= 2) ({ StatusPill("$streak on time", Good) }) else null,
             )
         }
         return
@@ -552,6 +588,11 @@ private fun DueHero(cw: CardWithDue, minDue: Long?, onPay: () -> Unit) {
                 }
                 Spacer(Modifier.height(14.dp))
                 Button(onClick = onPay, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text(if (c.outstandingPaise <= 0) "Mark as settled" else "Mark as paid") }
+                // A run worth keeping: shown from two bills on.
+                if (streak >= 2) Text(
+                    "Last $streak bills paid on time", style = MaterialTheme.typography.bodySmall, color = Good,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
             }
         }
     }
@@ -624,4 +665,22 @@ private fun copySensitive(context: Context, label: String, text: String) {
             if (Build.VERSION.SDK_INT >= 28) cm.clearPrimaryClip() else cm.setPrimaryClip(ClipData.newPlainText("", ""))
         }
     }, CLIPBOARD_CLEAR_MS)
+}
+
+/** Repeating charges on the card, with roughly what they come to a month. */
+@Composable
+internal fun SubscriptionsPanel(subscriptions: List<app.cardkeep.domain.Subscription>) {
+    if (subscriptions.isEmpty()) return
+    val perMonth = subscriptions.sumOf { if (it.monthly) it.amountPaise else it.amountPaise / 12 }
+    SectionHeader("Subscriptions", trailing = "${Money.inr(perMonth)} a month")
+    Panel(padded = false) {
+        subscriptions.forEachIndexed { i, sub ->
+            if (i > 0) RowDivider()
+            ListRow(
+                Icons.Outlined.Autorenew, sub.name,
+                "${if (sub.monthly) "Monthly" else "Yearly"} · next around ${Dates.short(sub.next)}",
+                trailing = Money.inr(sub.amountPaise),
+            )
+        }
+    }
 }

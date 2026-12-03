@@ -13,9 +13,9 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
     entities = [
         Card::class, CardSecret::class, Payment::class,
         Statement::class, Txn::class, Category::class, CategoryRule::class, MailSource::class, MailAccount::class, ImportLog::class, PendingPdf::class, SenderCard::class,
-        HolderName::class, Spend::class, AlertMiss::class,
+        HolderName::class, Spend::class, AlertMiss::class, CardFee::class, Milestone::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = true,
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
@@ -24,6 +24,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
     abstract fun backup(): BackupDao
     abstract fun spends(): SpendDao
+    abstract fun milestones(): MilestoneDao
 
     companion object {
         /** Database file name (kept from the app's old name, so existing data is found). */
@@ -34,7 +35,7 @@ abstract class AppDatabase : RoomDatabase() {
             System.loadLibrary("sqlcipher")
             return Room.databaseBuilder(context, AppDatabase::class.java, FILE)
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(Repair(4), Repair(5), V6to7, V7to8, V8to9, V9to10, V10to11, V11to12)
+                .addMigrations(Repair(4), Repair(5), V6to7, V7to8, V8to9, V9to10, V10to11, V11to12, V12to13)
                 .build()
         }
     }
@@ -92,6 +93,23 @@ abstract class AppDatabase : RoomDatabase() {
     }
 
     /** Several email accounts: the one account moves from mail_source into mail_accounts. */
+    /** Milestones: a card's annual fee terms, and its spend targets. */
+    private object V12to13 : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `card_fees` (`cardId` INTEGER NOT NULL, `lifetimeFree` INTEGER NOT NULL, `feePaise` INTEGER, " +
+                    "`waiverPaise` INTEGER, `yearStartMonth` INTEGER, `yearStartDay` INTEGER, PRIMARY KEY(`cardId`), " +
+                    "FOREIGN KEY(`cardId`) REFERENCES `cards`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `milestones` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `cardId` INTEGER NOT NULL, " +
+                    "`name` TEXT NOT NULL, `targetPaise` INTEGER NOT NULL, `period` TEXT NOT NULL, `reward` TEXT NOT NULL, " +
+                    "`startEpochDay` INTEGER NOT NULL, FOREIGN KEY(`cardId`) REFERENCES `cards`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_milestones_cardId` ON `milestones` (`cardId`)")
+        }
+    }
+
     private object V11to12 : Migration(11, 12) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL(
